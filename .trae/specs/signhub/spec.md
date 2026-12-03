@@ -1,0 +1,152 @@
+# SignHub（多账号积分资产管家）- Product Requirements Document
+
+> 工作名 `signhub`，仓库根目录 `/home/sjz/Codes/signhub`。名称可在 Approve 阶段调整。
+
+## Overview
+- **Summary**：一个 MyGo（纯 Go）桌面应用，集中管理多个 AI 平台的多个账号——可视化登录、自动捕获登录态、定时/手动签到、统一看板展示签到状态与积分资产，并在登录态过期前主动提醒续期。
+- **Purpose**：解决"散落在多个平台的多套账号签到难维护、状态不可视、登录态易过期且互相覆盖"的痛点（用户当前在 autosign 脚本上正经历这些问题）。
+- **Target Users**：在多个 AI 平台（豆包、Trae、MiniMax、千问等）拥有多套账号、靠签到累积积分/额度的个人用户；技术背景，能接受本地运行桌面应用。
+
+## Goals
+- 让账号接入零摩擦：用户在应用内置窗口里**像平时一样登录**，应用自动捕获登录态，无需扫码后手工排错。
+- 让签到状态可视：一张看板看清今天每个账号、每个平台签了没、失败原因。
+- 多账号一等公民：账号之间登录态完全隔离，互不覆盖。
+- 变"失效救火"为"到期预防"：登录态过期前提醒，一键续期。
+- MVP 跑通三种登录机制各一个平台：浏览器 cookie（豆包）、客户端 token（Trae）、OAuth（MiniMax）。
+
+## Non-Goals
+- 不做云端托管 / SaaS（账号凭据只存本地）。
+- MVP 不做积分趋势图、月度资产报表（先展示当前状态，报表列为后续）。
+- MVP 不做社区共享适配规则（先内置 3 个平台 adapter，规则订阅列为后续）。
+- 不做代签到绕过机制的对抗性开发；定位为"辅助工具"，接受平台变更可能导致适配失效。
+- 不迁移 autosign 仓库；autosign 继续独立存在，其已验证的签到逻辑作为 MVP adapter 的桥接来源。
+
+## Background & Context
+- 用户已有 `autosign` 项目（Python + Playwright + cron），在 `/home/sjz/Codes/autosign`，已支持 8 个平台签到，但存在：登录态获取高摩擦、多账号靠快照切号易覆盖、token 过期无感知、无统一看板。
+- 已确认技术选型：MyGo v0.10（`github.com/egoist/mygo`），纯 Go、系统 WebView、Go 方法生成 TS 客户端。本地尚未安装 Go / bun / node，需在实现阶段安装。
+- 已确认 MyGo 能力：提供 `CookiesModule`（List/Set/Delete/Clear + CookieFilter），可从 webview 读取第三方页面 cookie——登录态捕获可行；webview 可 `LoadURL` 加载任意 https 页面。
+- 三个 MVP 平台在 autosign 中的机制（作为 adapter 参考）：
+  - 豆包：cookie `sessionid`/`sessionid_ss`，签到需 Playwright 渲染 `doubao.com/pc/agent-explore`（Samantha UA）。
+  - Trae：客户端加密 JWT，纯 HTTP POST `api.trae.cn/trae/api/v2/ug/checkin_credits/{status,claim}`。
+  - MiniMax：mcode auth.json 的 OAuth token（accessToken + refreshToken 自动续期 + 请求签名），纯 HTTP 调 `agent.minimaxi.com`。
+- MyGo webview 加载第三方页面时该页为 untrusted（不能调 Go bound methods），但 `CookiesModule` 是 Go 侧 API，可主动读取——捕获流程在 Go 后端驱动，不依赖页面回调。
+
+## Functional Requirements
+
+### 账号与登录态
+- **FR-1**：用户可添加账号：选择平台（豆包/Trae/MiniMax）+ 输入账号别名，创建一条账号记录。
+- **FR-2**：添加账号后，应用打开一个独立 webview 窗口加载该平台登录页，用户正常完成登录；登录成功后应用自动捕获该平台登录态（豆包：域名 cookie；Trae：客户端 token；MiniMax：OAuth token）并存入该账号专属目录。
+- **FR-3**：每个账号的登录态存储在独立路径，账号之间互不读取、互不覆盖。
+- **FR-4**：用户可删除账号（连同其登录态文件）。
+- **FR-5**：用户可对某账号触发"重新登录/续期"：打开该账号的 webview 窗口，登录后刷新其登录态文件。
+
+### 签到执行
+- **FR-6**：用户可手动触发某账号的某平台签到，立即看到结果（成功/已签/失败 + 原因）。
+- **FR-7**：应用按可配置的每日时间自动签到所有启用的账号+平台。
+- **FR-8**：签到结果（成功/已签/失败、失败诊断、时间）按账号+平台持久化，供看板展示。
+- **FR-9**：签到执行通过平台 adapter 抽象层调用；MVP 的 adapter 可桥接 autosign 已验证的 Python 脚本（subprocess），后续逐步原生 Go 重写。adapter 输入为该账号登录态文件路径，输出为统一 JSON 结果。
+
+### 看板与提醒
+- **FR-10**：主看板以表格展示：行=账号，列=平台，单元格=今日签到状态（✅已签/⏳待签/❌失败）+ 今日获得积分（如可获取）。
+- **FR-11**：点击失败单元格，展示可读的失败诊断（如"登录态过期"、"地区限制"等 adapter 返回的 diag）。
+- **FR-12**：检测到账号登录态即将过期（依据 token 过期时间或签到失败诊断为"未登录/过期"）时，在看板标注并提供"去续期"入口（对应 FR-5）。
+
+## Non-Functional Requirements
+- **NFR-1（安全）**：所有登录态文件以 0600 权限存储在用户本地数据目录；任何日志/输出不得打印 cookie/token 明文。
+- **NFR-2（隐私）**：账号凭据不上传任何服务器；签到请求直连平台官方端点。
+- **NFR-3（可靠性）**：单个账号/平台签到失败不影响其他账号签到；定时任务有重试与错误隔离。
+- **NFR-4（可维护）**：平台 adapter 可插拔，新增平台只需实现 adapter 接口，不改动核心调度与看板。
+- **NFR-5（性能）**：看板加载 < 2 秒（本地数据）；手动签到单次响应 < 15 秒（含网络）。
+- **NFR-6（跨平台）**：MyGo 单二进制，至少在 Linux（开发机 Ubuntu）可运行；macOS/Windows 构建列为后续。
+
+## Constraints
+- **Technical**：MyGo v0.10（纯 Go，系统 WebView）；前端 TypeScript + Vite；签到适配层 MVP 桥接 autosign Python 脚本（需 Python 3 + playwright 环境，复用 autosign 现有 .venv）。
+- **Business**：本地工具，不涉及用户账号上传；需告知用户代签到可能违反平台协议。
+- **Dependencies**：Go >= 1.22、bun 或 node（前端构建）、autosign 的 .venv（MVP 签到桥接）、MyGo CLI（`go run github.com/egoist/mygo/cmd/mygo@latest`）。
+
+## Assumptions
+- MyGo 的 `CookiesModule.List(CookieFilter{Domain: ...})` 能读取 webview 中第三方域名的 cookie（实现阶段 Task 2 验证；若不行则降级为在 webview 注入 JS 读取 document.cookie 并通过事件回传，但 httpOnly cookie 读不到——此为风险项，见 Open Questions）。
+- 豆包签到的 Playwright 渲染可由 autosign 现有脚本完成，Go 通过 subprocess 调用并传 `DOUBAO_STATE_FILE` 指向账号目录；MyGo 捕获的 cookie 文件格式需兼容 autosign 的 storage_state JSON（或做格式转换）。
+- 用户在同一时刻只在一个 webview 窗口里登录一个账号（捕获完即关窗），因此共享 webview cookie jar 不会导致账号间污染；捕获后主动 Clear 对应域名 cookie。
+- Trae 客户端 token 的读取逻辑（加密存储解密）可从 autosign `trae_signin.py` 迁移或桥接。
+
+## Acceptance Criteria
+
+### AC-1：账号添加与登录态自动捕获（豆包）
+- **Type**: `rule`
+- **Given**：用户已安装应用，点击"添加账号"选择豆包并命名为"b"
+- **When**：应用打开豆包登录 webview 窗口，用户用豆包 App 扫码并确认登录
+- **Then**：应用检测到 `sessionid`/`sessionid_ss` cookie，自动保存到 `accounts/b/doubao.cookies.json`（0600），账号列表中该账号显示"已连接"
+- **Pass Condition**：捕获文件存在且包含 `sessionid`；看板该单元格状态不为"未登录"
+- **Evidence**：`accounts/b/doubao.cookies.json` 文件存在 + cookie 名列表包含 sessionid；应用日志显示捕获成功（不打印 cookie 值）
+
+### AC-2：多账号登录态隔离
+- **Type**: `rule`
+- **Given**：已存在账号"a"（豆包已连接）
+- **When**：添加账号"b"并登录另一豆包账号，完成捕获
+- **Then**：`accounts/a/` 与 `accounts/b/` 的豆包 cookie 内容不同（不同 sessionid），互不覆盖
+- **Pass Condition**：两个文件的 sessionid 值不同；删除 b 不影响 a
+- **Evidence**：对比两文件 sessionid 哈希不同
+
+### AC-3：手动签到成功（Trae）
+- **Type**: `rule`
+- **Given**：账号"a"已连接 Trae（token 有效）
+- **When**：用户在看板点击该单元格"立即签到"
+- **Then**：应用调用 Trae adapter，返回签到结果（成功或今日已签），看板更新状态
+- **Pass Condition**：签到结果 JSON 中 result ∈ {OK, ALREADY}；看板单元格显示 ✅
+- **Evidence**：adapter 输出 JSON + 看板状态变化截图/日志
+
+### AC-4：签到失败诊断可读（豆包地区限制或过期）
+- **Type**: `rule`
+- **Given**：某账号豆包登录态过期
+- **When**：触发签到
+- **Then**：adapter 返回失败 + diag 指明原因（如 NO_AUTH/过期），看板单元格标红，点击展示诊断文本与"去续期"按钮
+- **Pass Condition**：结果 result ∉ {OK, ALREADY} 且 diag 非空；看板显示续期入口
+- **Evidence**：adapter 输出 + 看板 UI 状态
+
+### AC-5：定时签到调度
+- **Type**: `rule`
+- **Given**：配置每日 09:00 自动签到，账号"a"启用豆包+Trae
+- **When**：到达 09:00（或手动触发"运行全部"模拟）
+- **Then**：豆包与 Trae 各签到一次，结果分别记录，互不影响
+- **Pass Condition**：两个平台各产生一条签到记录；一个失败不阻断另一个
+- **Evidence**：签到历史记录两条 + 调度日志
+
+### AC-6：登录态文件权限安全
+- **Type**: `rule`
+- **Given**：任意账号已连接
+- **When**：检查其登录态文件
+- **Then**：文件权限为 0600，属主为当前用户
+- **Pass Condition**：`ls -l` 显示 `-rw-------`
+- **Evidence**：ls 输出
+
+### AC-7：凭据不出现在日志
+- **Type**: `rule`
+- **Given**：执行任意签到或捕获
+- **When**：查看应用日志与 adapter 输出
+- **Then**：不出现 cookie 值、token、sessionid 明文
+- **Pass Condition**：grep 日志无 sessionid= / Bearer 后 token 明文
+- **Evidence**：grep 结果为空
+
+### AC-8：看板信息架构可用性
+- **Type**: `rubric`
+- **Dimension**: 主看板一眼看清"今天每个账号每个平台签了没"
+- **Scale**: 1-5
+- **Anchors**: 1 = 混乱需点进多层才知道状态；3 = 能看清但布局有明显浪费或需横向滚动；5 = 表格行列清晰、状态色直观、失败可一键展开诊断
+- **Pass Threshold**: >= 4
+- **Evidence**: 看板截图 + 简短走查说明
+
+### AC-9：账号接入流程顺畅度
+- **Type**: `rubric`
+- **Dimension**: 从"添加账号"到"登录态捕获成功"的无摩擦程度
+- **Scale**: 1-5
+- **Anchors**: 1 = 需手工找文件/改配置/多次重试；3 = 有引导但偶尔需重试；5 = 选平台→登录→自动捕获，一次成功，失败有明确提示
+- **Pass Threshold**: >= 4
+- **Evidence**: 走查录屏/步骤记录
+
+## Open Questions
+- [x] ~~MyGo `CookiesModule` 是否支持按域名过滤读取第三方 httpOnly cookie？~~ **已验证（Task 2）**：支持，`session.Cookies.List(CookieFilter{Domain:"doubao.com"})` 可读到 `sessionid` 且 `HTTPOnly=true`。架构确定：**每账号一个 `mygo.NewSession(name)` 独立会话**，天然隔离 cookie/storage，并可 `Set` 导入 autosign 的 storage_state 完成续期。
+- [ ] 豆包签到的 Playwright 渲染：是桥接 autosign Python 脚本，还是在 Go 里集成 `playwright-go`/`chromedp`？影响体积与依赖。MVP 倾向桥接。
+- [ ] Trae token 读取：Trae 客户端在 Linux 上的 token 存储路径与加密方式是否与 macOS 一致（autosign 原为 Mac 开发）？需在 Linux 验证。
+- [ ] 项目名称是否定为 `signhub`？
+- [ ] 定时签到时间默认值与是否需要开机自启（托盘常驻）？
