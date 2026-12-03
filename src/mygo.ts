@@ -4,30 +4,124 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
-/** SystemInfo describes the machine the app runs on. */
-export interface SystemInfo {
-  os: string;
-  arch: string;
-  goVersion: string;
+/**
+ * Account is one platform account. Credentials live in
+ * <userData>/accounts/<ID>/ and are never shared between accounts.
+ */
+export interface Account {
+  id: string;
+  name: string;
+  platform: string;
+  enabled: boolean;
+  connected: boolean;
+  needsRenewal: boolean;
+  credentialFile: string;
+  lastError: string;
+  /**
+   * DisplayName and Identifier are resolved from the platform credential
+   * when the platform exposes them (currently MiniMax). Name stays the
+   * user-editable alias and is the fallback.
+   */
+  displayName: string;
+  identifier: string;
+  balance: number;
+  hasBalance: boolean;
+  /**
+   * EarnedCredits is the total awarded by successful sign-ins run through
+   * SignHub. It is monotonic and survives history pruning.
+   */
+  earnedCredits: number;
+  profileUpdatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** PlatformInfo describes a platform shown in the "add account" picker. */
+export interface PlatformInfo {
+  id: string;
+  name: string;
+  /** LoginHint tells the user what "connect" does for this platform. */
+  loginHint: string;
+}
+
+/** Settings are the user's persisted preferences. */
+export interface Settings {
+  dailyTime: string;
+  lastRunDate: string;
+}
+
+/** SigninRecord is one sign-in attempt for an account. */
+export interface SigninRecord {
+  id: string;
+  accountId: string;
+  accountName: string;
+  platform: string;
+  date: string;
+  result: string;
+  report: string;
+  diag: string;
+  credits: number;
+  hasCredits: boolean;
+  balance: number;
+  hasBalance: boolean;
+  at: string;
+  durationMs: number;
 }
 
 // ---- Services ----
 
-/**
- * Greeter is callable from the frontend: `mygo generate` turns its methods
- * into typed TypeScript functions in src/mygo.ts.
- */
-export const Greeter = {
-  /** Greet returns a greeting for name. */
-  greet: bind<[string], string>("Greeter.Greet", (name: string) => [name]),
-  /** Info returns information about the system. */
-  info: bind<[], SystemInfo>("Greeter.Info", () => []),
+/** AccountService manages accounts and their login state. */
+export const AccountService = {
+  /** Connect starts the platform-specific login/capture flow for an account. */
+  connect: bind<[string], string>("AccountService.Connect", (id: string) => [id]),
+  /** Create adds an account. Call Connect to obtain its login state. */
+  create: bind<[string, string], Account>("AccountService.Create", (name: string, platform: string) => [name, platform]),
+  /** Delete removes an account and its credentials. */
+  delete: bind<[string], void>("AccountService.Delete", (id: string) => [id]),
+  /** GetSettings returns the persisted preferences. */
+  getSettings: bind<[], Settings>("AccountService.GetSettings", () => []),
+  /**
+   * ImportCredential lets the user pick a login-state JSON file for an
+   * account when automatic discovery cannot find one.
+   */
+  importCredential: bind<[string], string>("AccountService.ImportCredential", (id: string) => [id]),
+  /** List returns all accounts. */
+  list: bind<[], Account[]>("AccountService.List", () => []),
+  /** Platforms returns the supported platforms for the add-account picker. */
+  platforms: bind<[], PlatformInfo[]>("AccountService.Platforms", () => []),
+  /** RefreshProfile re-reads nickname/phone/email from the platform. */
+  refreshProfile: bind<[string], Account>("AccountService.RefreshProfile", (id: string) => [id]),
+  /** SetDailyTime stores the daily run time in HH:MM. */
+  setDailyTime: bind<[string], Settings>("AccountService.SetDailyTime", (value: string) => [value]),
+  /** SetEnabled toggles whether the account takes part in scheduled runs. */
+  setEnabled: bind<[string, boolean], Account>("AccountService.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  /**
+   * UpdateAlias renames the account alias. The alias is the fallback display
+   * name when the platform does not expose a profile.
+   */
+  updateAlias: bind<[string, string], Account>("AccountService.UpdateAlias", (id: string, alias: string) => [id, alias]),
+} as const;
+
+/** SigninService runs sign-in adapters and keeps the history. */
+export const SigninService = {
+  /** History returns the newest records, at most limit. */
+  history: bind<[number], SigninRecord[]>("SigninService.History", (limit: number) => [limit]),
+  /** Run signs in one account and records the result. */
+  run: bind<[string], SigninRecord>("SigninService.Run", (id: string) => [id]),
+  /**
+   * RunAll signs in every enabled account. One failure does not stop the
+   * rest; at most two adapters run at once.
+   */
+  runAll: bind<[], SigninRecord[]>("SigninService.RunAll", () => []),
+  /** Today returns today's records, newest first. */
+  today: bind<[], SigninRecord[]>("SigninService.Today", () => []),
 } as const;
 
 // ---- Events ----
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
-  /** Tick is sent to the page every second. */
-  tick: event<string>("tick"),
+  accountChanged: event<Account>("accountChanged"),
+  signinCompleted: event<SigninRecord>("signinCompleted"),
+  notify: event<string>("notify"),
 } as const;

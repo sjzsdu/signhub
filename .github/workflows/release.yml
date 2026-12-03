@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "[0-9]*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux/amd64
+            label: linux-amd64
+          - os: ubuntu-latest
+            platform: linux/arm64
+            label: linux-arm64
+          - os: macos-latest
+            platform: darwin/universal
+            label: darwin-universal
+          - os: windows-latest
+            platform: windows/amd64
+            label: windows-amd64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Set app version from tag
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          sed -i.bak -E "s/(version: *\")[^\"]+(\")/\1${VER}\2/" mygo.config.ts
+          rm -f mygo.config.ts.bak
+          grep -n 'version:' mygo.config.ts
+
+      - name: Build ${{ matrix.platform }}
+        shell: bash
+        run: |
+          extra=()
+          if [ "${{ matrix.platform }}" = "darwin/universal" ]; then
+            # 没有 Developer ID 时使用 ad-hoc 签名，避免构建失败
+            extra=(-sign -)
+          fi
+          npx --no-install mygo build -platform "${{ matrix.platform }}" -o out "${extra[@]}"
+
+      - name: Collect artifacts with tag in filename
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          SAFE_TAG="${TAG//\//-}"
+          VER="${TAG#v}"
+          mkdir -p release
+          shopt -s nullglob
+          for f in out/*/*.deb out/*/*.rpm out/*/*.tar.gz out/*/*.dmg out/*/*.exe; do
+            base=$(basename "$f")
+            name=$(printf '%s' "$base" | sed "s/${VER}/${SAFE_TAG}/")
+            case "$name" in
+              *"${SAFE_TAG}"*) ;;
+              *)
+                # 文件名里没有版本号（如 Windows 便携版 signhub.exe）
+                ext=$(printf '%s' "$base" | sed 's/^[^.]*//')
+                name="signhub-${SAFE_TAG}-${{ matrix.label }}${ext}"
+                ;;
+            esac
+            cp "$f" "release/${name}"
+          done
+          echo "Artifacts:"
+          ls -l release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/**/*
+          fail_on_unmatched_files: true

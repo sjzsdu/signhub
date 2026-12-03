@@ -1,0 +1,73 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestRunAllIsolation mirrors the dashboard's "run all" against real
+// credentials plus one broken account, and checks records are produced for
+// every platform while the failure does not stop the others.
+func TestRunAllIsolation(t *testing.T) {
+	if os.Getenv("SIGNHUB_IT") == "" {
+		t.Skip("set SIGNHUB_IT=1 to run the adapter integration test")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStore(t)
+	type seed struct {
+		name, platform, src string
+	}
+	seeds := []seed{
+		{"a-doubao", PlatformDoubao, "/home/sjz/Codes/autosign/accounts/b/doubao.state.json"},
+		{"a-trae", PlatformTrae, filepath.Join(home, ".config", "Trae CN", "User", "globalStorage", "storage.json")},
+		{"a-minimax", PlatformMinimax, "/home/sjz/Codes/autosign/accounts/b/minimax-auth.json"},
+		{"broken", PlatformTrae, ""},
+	}
+	for _, sd := range seeds {
+		acc, err := s.Add(sd.name, sd.platform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sd.src == "" {
+			if err := writeFile0600(s.CredentialPath(acc), []byte(`{"not":"a credential"}`)); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		data, err := os.ReadFile(sd.src)
+		if err != nil {
+			t.Skipf("credential unavailable: %v", err)
+		}
+		if err := writeFile0600(s.CredentialPath(acc), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	signin := &SigninService{Store: s}
+	records := signin.RunAll()
+	if len(records) != len(seeds) {
+		t.Fatalf("records = %d, want %d", len(records), len(seeds))
+	}
+	results := map[string]string{}
+	okCount := 0
+	for _, rec := range records {
+		t.Logf("%s/%s -> %s: %s", rec.AccountName, rec.Platform, rec.Result, rec.Report)
+		results[rec.AccountName] = rec.Result
+		if isSuccessResult(rec.Result) {
+			okCount++
+		}
+	}
+	if okCount < 3 {
+		t.Fatalf("successful platforms = %d, want at least 3", okCount)
+	}
+	if results["broken"] == "" {
+		t.Fatal("broken account produced no record")
+	}
+	if got := len(signin.Today()); got != len(seeds) {
+		t.Fatalf("today records = %d, want %d", got, len(seeds))
+	}
+}

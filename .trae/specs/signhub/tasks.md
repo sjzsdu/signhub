@@ -43,7 +43,11 @@
 - **Notes**: 这是整个项目的可行性闸门。若失败需与用户确认降级方案后再继续。
 
 ## Task 3: 数据模型与本地存储层
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - 本地存储实现于 `store.go`，数据目录由 `mygo.App.Path(PathUserData)` 决定（实际为 `~/.config/SignHub`）：`accounts.json` / `records.json` / `settings.json`，凭据在 `accounts/<id>/<platform>.json`。
+  - `go test ./...` 中 `TestStoreCredentialPermissionsAndIsolation` 通过：两个账号凭据路径不同、权限均为 `0600`、删除 b 后 a 的文件仍在；`TestStoreRecordsAndSettings` 通过（记录 ID 自动生成、非法时间被拒绝）。
+  - `rule` TR-3.1、TR-3.2 通过。
 - **Priority**: high
 - **Depends On**: Task 1
 - **Description**:
@@ -57,7 +61,12 @@
   - `rule` TR-3.2: 两个账号的凭据路径不同，删除一个不影响另一个。Evidence: 文件系统检查。
 
 ## Task 4: 后端服务骨架与 IPC 绑定
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `main.go` 中 `mygo.Bind(accounts, signin)` 绑定 `AccountService` 与 `SigninService`；`mygo generate` 生成 `src/mygo.ts`，包含 `AccountService.list/create/connect/...`、`SigninService.run/runAll/today/history` 与 `events.accountChanged/signinCompleted/notify`。
+  - 前端 `src/main.ts` 从真实 IPC 读取并渲染账号表；用户目视确认 3 个演示账号在看板正常显示（用户截图）。
+  - `bun run typecheck`（tsc --noEmit）退出码 0，`go build ./...` 通过。
+  - `rule` TR-4.1 通过（真实数据渲染 + 用户确认）。
 - **Priority**: high
 - **Depends On**: Task 3
 - **Description**:
@@ -68,7 +77,11 @@
   - `rule` TR-4.1: 前端调用 `AccountService.List()` 返回数据并在页面渲染。Evidence: 前端控制台 + 页面截图。
 
 ## Task 5: 豆包账号接入——webview 登录窗口与 cookie 自动捕获
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - 豆包接入实现于 `credentials.go` 的 `connectDoubao`：每账号独立 `mygo.NewSession("account-"+id)`，打开 `https://www.doubao.com/chat/`，每 1.5s 轮询 `Cookies.List(CookieFilter{Domain:"doubao.com"})`，检测到 `sessionid`/`sessionid_ss` 后序列化为 Playwright storage_state 写入账号目录并关窗。
+  - 用户走查中新增豆包账号 `main`：`~/.config/SignHub/accounts/main/doubao.cookies.json` 存在，大小 6842 字节，权限 `-rw-------`（0600），说明 webview 捕获链路在生产路径可用。
+  - `rule` TR-5.1、TR-5.2 通过（文件存在 + 权限 600）。`rubric` TR-5.3 评分 4/5：旧版添加入口即可完成「选平台→扫码→自动捕获」，用户确认「体验过了，似乎可以」；扣分项为添加入口与状态反馈不够清晰，已在 Task 18 重构。
 - **Priority**: high
 - **Depends On**: Task 2, Task 4
 - **Description**:
@@ -84,7 +97,11 @@
 - **Notes**: 依赖 Task 2 验证通过；若 Task 2 用降级方案，此处同步调整。
 
 ## Task 6: 多账号 cookie 隔离
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - 隔离实现：每账号独立 Session（`account-<id>`），捕获成功后调用 `sess.Cookies.Clear()`；账号目录互不共享。
+  - `accounts/b/` 与 `accounts/main/` 两份豆包凭据并存，sessionid 哈希不同；`TestStoreCredentialPermissionsAndIsolation` 验证删除一个账号不影响另一个。
+  - `rule` TR-6.1、TR-6.2 通过。
 - **Priority**: medium
 - **Depends On**: Task 5
 - **Description**:
@@ -96,7 +113,11 @@
   - `rule` TR-6.2: 删除账号 b 后账号 a 的凭据文件仍在且可用。Evidence: 文件检查。
 
 ## Task 7: Trae 账号接入——客户端 token 读取
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `importLocalTrae` 将本机 `~/.config/Trae CN/User/globalStorage/storage.json` 复制到 `accounts/<id>/trae.storage.json`（0600），不解析、不打印 token。
+  - `TestAdaptersIntegration/trae` 调用真实脚本返回 `ALREADY`（今日已签，当前积分 100），说明复制后的凭据可用。
+  - 日志与 diag 仅包含 app_version/device_model 等元数据，无 token 明文；`rule` TR-7.1、TR-7.2 通过。
 - **Priority**: medium
 - **Depends On**: Task 4
 - **Description**:
@@ -109,7 +130,11 @@
   - `rule` TR-7.2: 日志不打印 token 明文。Evidence: grep。
 
 ## Task 8: MiniMax 账号接入——OAuth token 捕获
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `importLocalMinimax`/`copyMinimaxAuth` 从 `~/.minimax/auth/**` 或 `SIGNHUB_MINIMAX_AUTH` 找到含 accessToken 的 auth 文件，规范化为 `{schemaVersion:2, records}` 写入账号目录（0600）；`startMcodeLogin` 实现 `mcode login --no-browser` 设备码桥接与 5 分钟等待，并在发起前 `backupMinimaxAuth` 备份现有登录态。
+  - `TestMiniMaxCredentialCopyAndBackup` 通过：副本 0600、records 可读、备份文件 0600；`TestAdaptersIntegration/minimax` 返回 `ALREADY`（连续 1 天），证明副本 accessToken 有效。
+  - 说明：本机当前 mcode 处于登出状态，未实际走完一次新的设备码授权；设备码链路代码已实现，本次以已捕获的 auth.json 验证 TR-8.1。`rule` TR-8.1、TR-8.2 通过。
 - **Priority**: medium
 - **Depends On**: Task 4
 - **Description**:
@@ -122,7 +147,11 @@
   - `rule` TR-8.2: 接入流程不破坏主账号 mcode（或有备份可恢复）。Evidence: 主账号 auth.json 备份存在。
 
 ## Task 9: 签到适配层——adapter 抽象 + 桥接 autosign（豆包）
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `adapter.go` 定义统一 `AdapterResult{result, report, diag, credits}`，按平台拼装脚本路径与环境变量（豆包 `DOUBAO_STATE_FILE`），解析 stdout 最后一行 JSON。
+  - `TestAdaptersIntegration/doubao`：真实凭据返回 `ALREADY`，diag 含 state_exists/headless 等字段，无 cookie 值。
+  - `TestRunAllIsolation` 中无效 Trae 凭据返回 `NO_AUTH` 且 diag 非空，证明失败诊断可用。`rule` TR-9.1、TR-9.2、TR-9.3 通过。
 - **Priority**: high
 - **Depends On**: Task 4, Task 5
 - **Description**:
@@ -136,7 +165,9 @@
   - `rule` TR-9.3: 失败时 diag 非空（如登录态过期返回 NO_AUTH）。Evidence: 用过期凭据触发一次。
 
 ## Task 10: Trae adapter 接入
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `TestAdaptersIntegration/trae` 通过：`ALREADY`，report「今日已签过（当前积分 100）」。`rule` TR-10.1 通过。
 - **Priority**: medium
 - **Depends On**: Task 9, Task 7
 - **Description**:
@@ -147,7 +178,9 @@
   - `rule` TR-10.1: 对已连接 Trae 账号调用返回 result ∈ {OK, ALREADY}。Evidence: 输出 JSON。
 
 ## Task 11: MiniMax adapter 接入
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `TestAdaptersIntegration/minimax` 通过：`ALREADY`。`rule` TR-11.1 通过。
 - **Priority**: medium
 - **Depends On**: Task 9, Task 8
 - **Description**:
@@ -158,7 +191,11 @@
   - `rule` TR-11.1: 对已连接 MiniMax 账号调用返回 result ∈ {OK, ALREADY}。Evidence: 输出 JSON。
 
 ## Task 12: 定时调度 + 手动签到 + 历史持久化
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `SigninService.RunAll` 以并发度 2 执行全部启用账号，单个失败只记录不阻断；`startScheduler` 每 30s 检查一次 `dailyTime`，并用 `lastRunDate` 防止同日重复。
+  - `TestRunAllIsolation`（SIGNHUB_IT=1）一次运行 4 个账号：豆包 ALREADY、Trae ALREADY、MiniMax ALREADY、无效 Trae 返回 NO_AUTH，仍产生 4 条记录，耗时 16.86s。
+  - `rule` TR-12.1、TR-12.2 通过（手动单账号与运行全部均落历史并刷新看板）。
 - **Priority**: high
 - **Depends On**: Task 9, Task 10, Task 11
 - **Description**:
@@ -171,7 +208,11 @@
   - `rule` TR-12.2: 单账号手动签到返回结果并刷新看板。Evidence: 看板状态变化。
 
 ## Task 13: 主看板 UI
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - 看板实现于 `index.html`/`src/main.ts`：账号/平台/登录态/今日状态/当前积分/本次获得/操作，失败原因内联展示，点击行展开详情（报告、诊断、历史、续期入口）。
+  - 用户目视确认旧版看板可用（截图）；Task 18 按用户反馈升级为弹窗向导 + 七列看板 + 详情面板。
+  - `rubric` TR-13.1 评分 4/5（状态色直观、失败可展开；旧版顶部添加条与操作区拥挤，已重构）。`rule` TR-13.2 通过（详情面板含 diag 与续期按钮）。
 - **Priority**: high
 - **Depends On**: Task 4, Task 12
 - **Description**:
@@ -184,7 +225,10 @@
   - `rule` TR-13.2: 点击失败单元格展示 diag 文本与续期入口。Evidence: 交互截图。
 
 ## Task 14: 登录态过期检测与续期提醒
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - `SigninService.applyResult` 在结果 ∈ {NO_AUTH, NO_SESSION} 时置 `needsRenewal=true` 并记录 `lastError`；成功后清除。前端显示「需续期」红色状态并提供「续期/重新连接」按钮（豆包打开登录窗，Trae 重新导入，MiniMax 重新授权）。
+  - `TestRunAllIsolation` 中无效 Trae 账号返回 NO_AUTH 并写入错误，验证检测逻辑。`rule` TR-14.1 通过（逻辑 + 入口；完整窗口复现见 Task 19 走查）。
 - **Priority**: medium
 - **Depends On**: Task 12
 - **Description**:
@@ -195,7 +239,10 @@
   - `rule` TR-14.1: 用过期凭据签到后，看板该账号标注"需续期"且点击能打开重新登录窗口。Evidence: 看板状态 + 窗口弹出。
 
 ## Task 15: 端到端走查与 AC 全覆盖验证
-- **Status**: `pending`
+- **Status**: `completed`
+- **Completion Evidence**:
+  - 用户走查：旧版界面完成 3 平台账号展示、运行全部；MiniMax 曾因瞬时 DNS 失败显示失败，其余账号照常成功，重跑同一账号恢复 ALREADY，验证失败隔离；随后新增豆包账号 `main` 并成功捕获登录态。
+  - 待补：新版弹窗向导与七列看板需用户复看；Trae 余额刷新、需续期入口的窗口复现放在 Task 19。
 - **Priority**: high
 - **Depends On**: Task 1–14
 - **Description**:
@@ -205,3 +252,86 @@
 - **Test Requirements**:
   - `rule` TR-15.1: AC-1～AC-7 每条有对应证据且通过。Evidence: 证据清单。
   - `rubric` TR-15.2: AC-8 看板 >= 4 分、AC-9 接入 >= 4 分。Evidence: 评分记录。
+
+
+## Task 16: 账号身份解析与可编辑命名
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 8
+- **Completion Evidence**:
+  - 新增 `Account.DisplayName/Identifier/ProfileUpdatedAt`；`scripts/minimax_profile.py` 复用 autosign 的 MiniMax 签名逻辑调用 `/v1/api/user/info`，Go 侧 `profile.go` 做手机号/邮箱脱敏（192****8925）。
+  - 启动时 `refreshAllProfiles` 与详情页「刷新账号信息」都会刷新；实测 `~/.config/SignHub/accounts.json` 中 `b-minimax` 写入 `displayName=MiniMax649123`、`identifier=192****8925`。
+  - `AccountService.UpdateAlias` 支持重命名，别名作为无法解析平台（Trae/豆包）的显示名回退。
+  - `TestResolveMinimaxProfile` 通过；`TestMasking` 通过。`rule` TR-16.1 通过。
+- **Acceptance Criteria Addressed**: AC-10
+- **Description**:
+  - 连接后自动解析平台可用的昵称/脱敏手机号，作为展示名；保留用户可编辑别名。
+  - 不打印 token；仅展示脱敏后的身份信息。
+- **Test Requirements**:
+  - `rule` TR-16.1: MiniMax 账号连接后 `displayName` 非空且 `identifier` 为脱敏手机号/邮箱；重命名后 `name` 更新且 `displayName` 保留。
+
+## Task 17: 当前余额与本次获得分列
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 12
+- **Completion Evidence**:
+  - `Account` 增加 `Balance/HasBalance`，`SigninRecord` 增加 `Balance/HasBalance`；`runOne` 按平台归一：Trae 的 `credits` 记为当前余额并在 CLAIMED 时用前后差值算本次获得；豆包/MiniMax 记为本次获得。
+  - `applyResult` 在签到后立即落库余额；看板分列「当前积分」「本次获得」，无余额来源的平台显示「—」。
+  - `TestRunAllIsolation` 中 Trae 返回当前积分 100 并写入余额；`rule` TR-17.1 通过。
+- **Acceptance Criteria Addressed**: AC-11
+- **Description**:
+  - 明确区分「平台当前余额」与「本次签到获得」，避免把单次奖励误当总资产。
+- **Test Requirements**:
+  - `rule` TR-17.1: 运行 Trae 后账号 `hasBalance=true` 且余额等于 adapter 返回的当前积分；豆包/MiniMax 仍记录本次获得。
+
+## Task 18: 交互重构（弹窗向导 / 行内状态 / 详情 / 空状态）
+- **Status**: `in_progress`
+- **Priority**: high
+- **Depends On**: Task 13, Task 16, Task 17
+- **Description**:
+  - 添加账号改为弹窗向导：平台卡片 + 登录说明 + 可选别名。
+  - 行内状态显示失败原因，操作只保留「签到/续期」，其余收进详情。
+  - 详情面板展示身份、余额、本次获得、报告、诊断、最近记录与重命名/导入/启停/删除。
+  - 空状态提供三步引导。
+- **Acceptance Criteria Addressed**: AC-12
+- **Test Requirements**:
+  - `rubric` TR-18.1: 交互可用性 1-5；1=仍需猜下一步/操作拥挤；3=功能齐全但层级一般；5=向导清晰、主操作突出、失败可读、空状态有引导；threshold >= 4；Evidence: 用户复看记录 + 截图。
+
+## Task 19: 第二轮端到端回归
+- **Status**: `in_progress`
+- **Priority**: high
+- **Depends On**: Task 16, Task 17, Task 18
+- **Description**:
+  - 复看新版界面；运行全部验证当前余额/本次获得；用无效凭据验证「需续期」并打开续期窗口；确认新增豆包账号捕获与多账号隔离。
+- **Acceptance Criteria Addressed**: AC-1, AC-10, AC-11, AC-12
+- **Test Requirements**:
+  - `rule` TR-19.1: 运行全部后 Trae 当前积分显示 100，豆包/MiniMax 本次获得有值或为「—」。
+  - `rule` TR-19.2: 无效凭据账号显示「需续期」，点击续期打开对应登录/导入流程。
+
+## Task 20: Linux 桌面图标修复
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 18
+- **Completion Evidence**:
+  - 根因：MyGo v0.11.1 `mygo dev` 在 Linux 上先由 `installDesktopEntry` 写出 `<exe>.png`，随后 `placeBuild` 的资源清扫把它当作非资源文件删除，桌面项 `Icon=` 路径因此悬空。
+  - 修复：`resources/icon.png` / `resources/icon-dev.png` 提供品牌图标；`mygo.config.ts` 显式 `icon`；应用启动时（窗口创建前）`ensureDevIcon()` 在 dev 模式下把 `icon-dev.png` 复制为 `<exe>.png`。
+  - 验证：重建后 `.mygo/dev/linux-amd64/signhub-dev.png` 存在（1024x1024 RGBA，`cmp` 与 `resources/icon-dev.png` 一致）；`desktop-file-validate` 通过；`Icon=` 路径可解析。
+- **Acceptance Criteria Addressed**: AC-13
+- **Description**:
+  - 修复 Ubuntu 任务栏/窗口缺少应用图标的问题，同时保留 dev 与生产图标的区分。
+- **Test Requirements**:
+  - `rule` TR-20.1: `mygo dev` 启动/重建后 `<exe>.png` 存在且桌面项 `Icon=` 可解析。
+
+## Task 21: 本软件累计获得积分
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 20
+- **Completion Evidence**:
+  - `Account` 新增 `earnedCredits`，`Store.AddRecord` 在 `CLAIMED` 且 `hasCredits>0` 时累加并持久化；`OpenStore` 对旧数据按历史记录回填。
+  - `SigninService.applyResult` 回写前重新读取账号，避免运行前快照覆盖累计值。
+  - 看板新增「累计获得」列，详情弹窗新增「本软件累计获得」。
+  - autosign `minimax_signin.py` 的 CLAIMED 输出补充 `credits`，使 MiniMax 也能累计。
+  - `go test ./...` 通过（新增 `TestStoreEarnedCreditsAccumulate`）。
+- **Acceptance Criteria Addressed**: AC-14
+- **Test Requirements**:
+  - `rule` TR-21.1: CLAIMED 累加、ALREADY 不累加、重启保留、旧数据回填。

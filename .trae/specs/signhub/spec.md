@@ -47,9 +47,16 @@
 - **FR-9**：签到执行通过平台 adapter 抽象层调用；MVP 的 adapter 可桥接 autosign 已验证的 Python 脚本（subprocess），后续逐步原生 Go 重写。adapter 输入为该账号登录态文件路径，输出为统一 JSON 结果。
 
 ### 看板与提醒
-- **FR-10**：主看板以表格展示：行=账号，列=平台，单元格=今日签到状态（✅已签/⏳待签/❌失败）+ 今日获得积分（如可获取）。
+- **FR-10**：主看板以表格展示账号的今日状态；MVP 中一个账号绑定一个平台，因此以「账号」为行，「平台 / 登录态 / 今日状态 / 当前积分 / 本次获得 / 操作」为列（多平台同号的矩阵视图列为后续）。
 - **FR-11**：点击失败单元格，展示可读的失败诊断（如"登录态过期"、"地区限制"等 adapter 返回的 diag）。
 - **FR-12**：检测到账号登录态即将过期（依据 token 过期时间或签到失败诊断为"未登录/过期"）时，在看板标注并提供"去续期"入口（对应 FR-5）。
+- **FR-13**：账号展示名优先使用平台可解析的身份（MiniMax 昵称/脱敏手机号），否则回退到用户别名；别名可随时重命名。
+- **FR-14**：看板分列展示「当前余额」与「本次签到获得」；仅在平台能提供余额时显示余额，其余显示「—」，不把单次奖励冒充总资产。
+- **FR-15**：添加账号使用弹窗向导（平台卡片 + 登录说明 + 可选别名），不再使用顶部单行表单。
+- **FR-16**：行内直接呈现失败原因与「签到/续期」主操作；身份、余额、报告、诊断、历史与重命名/导入/启停/删除收纳在详情面板。
+- **FR-17**：无账号时提供空状态引导（添加账号 → 完成登录 → 设置每日时间）。
+- **FR-18**：应用在 Linux 桌面（任务栏/窗口）显示自己的图标；`mygo dev` 与生产构建一致，不得回退到默认/空白图标。
+- **FR-19**：按账号累计统计「通过本软件签到成功获得的积分」并在看板与详情中显示；累计值持久化、单调递增，不受历史记录条数上限影响。
 
 ## Non-Functional Requirements
 - **NFR-1（安全）**：所有登录态文件以 0600 权限存储在用户本地数据目录；任何日志/输出不得打印 cookie/token 明文。
@@ -144,9 +151,44 @@
 - **Pass Threshold**: >= 4
 - **Evidence**: 走查录屏/步骤记录
 
+### AC-10：账号身份展示与命名
+- **Type**: `rule`
+- **Given**：用户接入一个 MiniMax 账号
+- **When**：连接完成或点击「刷新账号信息」
+- **Then**：账号展示名自动填充为平台昵称，副标题展示脱敏手机号/邮箱；用户可重命名别名
+- **Pass Condition**：`displayName` 非空，`identifier` 形如 `192****8925` 或脱敏邮箱，且存储中不存在完整手机号/邮箱
+- **Evidence**：`accounts.json` 中账号字段 + 脱敏函数单测
+
+### AC-11：当前余额与本次获得分离
+- **Type**: `rule`
+- **Given**：Trae 账号已连接且已有历史余额
+- **When**：运行签到后查看看板
+- **Then**：「当前积分」显示平台返回的总积分；「本次获得」显示本次新增（未知时为「—」）；豆包/MiniMax 无余额来源时「当前积分」显示「—」
+- **Pass Condition**：Trae 运行后 `hasBalance=true` 且余额等于 adapter 返回值；不支持的平台不伪造余额
+- **Evidence**：`TestRunAllIsolation` 输出 + 看板截图
+
+### AC-12：交互可用性（弹窗向导 / 行内状态 / 详情 / 空状态）
+- **Type**: `rubric`
+- **Dimension**: 添加账号、查看状态、处理失败的交互清晰度
+- **Scale**: 1-5
+- **Anchors**: 1 = 需要猜下一步、操作拥挤、失败不可读；3 = 功能齐全但层级一般；5 = 弹窗向导清晰、主操作突出、失败原因内联且可一键续期、空状态有三步引导
+- **Pass Threshold**: >= 4
+- **Evidence**: 用户复看记录 + 截图
+
+### AC-13：Linux 桌面图标
+- **Type**: `rule`
+- **Pass Condition**: `mygo dev` 启动后 `.mygo/dev/linux-amd64/signhub-dev.png` 存在且与 `resources/icon-dev.png` 一致；`~/.local/share/applications/signhub-dev.desktop` 的 `Icon=` 指向该文件；窗口在任务栏显示品牌图标而非默认图标
+- **Evidence**: 启动后文件检查 + `desktop-file-validate` + 用户目视确认
+
+### AC-14：本软件累计获得
+- **Type**: `rule`
+- **Pass Condition**: 每次 `CLAIMED` 且带本次获得积分时，账号 `earnedCredits` 增加对应值；`ALREADY/PENDING/ERROR` 不增加；重启后数值保留；看板「累计获得」列与详情「本软件累计获得」一致
+- **Evidence**: `go test ./...`（`TestStoreEarnedCreditsAccumulate`）+ 界面复看
+
 ## Open Questions
 - [x] ~~MyGo `CookiesModule` 是否支持按域名过滤读取第三方 httpOnly cookie？~~ **已验证（Task 2）**：支持，`session.Cookies.List(CookieFilter{Domain:"doubao.com"})` 可读到 `sessionid` 且 `HTTPOnly=true`。架构确定：**每账号一个 `mygo.NewSession(name)` 独立会话**，天然隔离 cookie/storage，并可 `Set` 导入 autosign 的 storage_state 完成续期。
-- [ ] 豆包签到的 Playwright 渲染：是桥接 autosign Python 脚本，还是在 Go 里集成 `playwright-go`/`chromedp`？影响体积与依赖。MVP 倾向桥接。
-- [ ] Trae token 读取：Trae 客户端在 Linux 上的 token 存储路径与加密方式是否与 macOS 一致（autosign 原为 Mac 开发）？需在 Linux 验证。
-- [ ] 项目名称是否定为 `signhub`？
-- [ ] 定时签到时间默认值与是否需要开机自启（托盘常驻）？
+- [x] ~~豆包签到：桥接 autosign Python 脚本还是 Go 原生？~~ **已定**：MVP 用 subprocess 桥接 autosign `.venv`，adapter 契约稳定后再评估原生重写。
+- [x] ~~Trae token 读取在 Linux 是否可行？~~ **已验证**：Linux `~/.config/Trae CN/User/globalStorage/storage.json` 可被 autosign 脚本解密并签到成功。
+- [x] ~~项目名称是否定为 `signhub`？~~ **已定**：仓库 `/home/sjz/Codes/signhub`，应用名 SignHub。
+- [ ] 定时签到时间默认值与是否需要开机自启（托盘常驻）？当前默认 09:00，关闭窗口即退出。
+- [x] ~~豆包当前总余额无公开接口，是否需要通过登录页 DOM 抓取？~~ **已调研（2026-12-03）**：签到活动接口 `alice/ug/campaign/v3/detail` 的 `progress.total_amount` 即页面「累计获得额度」（实测 9900），但**不是剩余可用余额**；真实余额在「设置－订阅与额度管理」，未找到对应接口。用户决定**暂不显示**。MiniMax 仅有 7 天签到面板，无总积分字段，用户决定**先不处理**；Trae 已显示真实总积分。

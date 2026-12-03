@@ -1,22 +1,97 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>signhub</title>
+    <title>SignHub</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">S</span>
+        <div>
+          <h1>SignHub</h1>
+          <p>多账号积分资产管家</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <label class="time">每日 <input id="dailyTime" type="time" /></label>
+        <button id="runAll" class="primary">运行全部</button>
+      </div>
+    </header>
+
     <main>
-      <h1>signhub</h1>
-      <p class="muted">Go ↔ TypeScript, fully typed.</p>
-      <form id="greet">
-        <input id="name" placeholder="Your name" autocomplete="off" autofocus />
-        <button type="submit">Greet</button>
-      </form>
-      <p id="greeting" class="card"></p>
-      <p class="muted"><span id="info"></span> · <span id="clock">--:--:--</span></p>
+      <section class="toolbar">
+        <div>
+          <h2>账号看板</h2>
+          <p class="subtle" id="boardSummary">正在加载…</p>
+        </div>
+        <button id="addBtn" class="primary">+ 添加账号</button>
+      </section>
+
+      <div id="toast" class="toast" hidden></div>
+
+      <section id="emptyState" class="empty-state" hidden>
+        <h3>先把常用的积分账号接进来</h3>
+        <p>SignHub 会替你保存每个账号独立的登录态，每天自动签到，并把结果汇总到这张看板。</p>
+        <ol>
+          <li>点击右上角「添加账号」，选择平台</li>
+          <li>按提示完成一次登录（豆包扫码 / Trae 本机导入 / MiniMax 授权）</li>
+          <li>设置每日签到时间，之后交给 SignHub</li>
+        </ol>
+        <button id="emptyAddBtn" class="primary">添加第一个账号</button>
+      </section>
+
+      <section id="board" class="board" hidden>
+        <table>
+          <thead>
+            <tr>
+              <th>账号</th>
+              <th>平台</th>
+              <th>登录态</th>
+              <th>今日状态</th>
+              <th>当前积分</th>
+              <th>本次获得</th>
+              <th>累计获得</th>
+              <th class="right">操作</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
     </main>
+
+    <div id="detailModal" class="modal-backdrop" hidden>
+      <div class="modal detail-modal" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+        <div class="modal-head">
+          <h2 id="detailTitle">账号详情</h2>
+          <button id="closeDetail" class="icon-btn" aria-label="关闭">×</button>
+        </div>
+        <div id="detail" class="detail-body"></div>
+      </div>
+    </div>
+
+    <div id="addModal" class="modal-backdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+        <div class="modal-head">
+          <h2 id="addTitle">添加账号</h2>
+          <button id="closeModal" class="icon-btn" aria-label="关闭">×</button>
+        </div>
+        <p class="subtle">选择平台后，SignHub 会引导你完成一次登录，并自动保存登录态。</p>
+        <div id="platformCards" class="platform-cards"></div>
+        <label class="field">
+          <span>账号别名（不填则连接后自动获取）</span>
+          <input id="accName" placeholder="例如：主号 / 小号 b" autocomplete="off" />
+        </label>
+        <p id="platformHint" class="hint"></p>
+        <div class="modal-actions">
+          <button id="cancelAdd">取消</button>
+          <button id="confirmAdd" class="primary" disabled>添加并连接</button>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
