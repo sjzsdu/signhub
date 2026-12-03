@@ -19,7 +19,7 @@ export interface Account {
   lastError: string;
   /**
    * DisplayName and Identifier are resolved from the platform credential
-   * when the platform exposes them (currently MiniMax). Name stays the
+   * when the platform exposes them (MiniMax / 千问办公). Name stays the
    * user-editable alias and is the fallback.
    */
   displayName: string;

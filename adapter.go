@@ -44,6 +44,10 @@ func specFor(platform string) (adapterSpec, error) {
 		return adapterSpec{script: "trae_signin.py", envVar: "TRAE_STORAGE_FILE", timeout: 90 * time.Second}, nil
 	case PlatformMinimax:
 		return adapterSpec{script: "minimax_signin.py", envVar: "MINIMAX_AUTH_FILE", timeout: 90 * time.Second}, nil
+	case PlatformCodeBuddy:
+		return adapterSpec{script: "codebuddy_signin.py", envVar: "CODEBUDDY_AUTH_FILE", timeout: 90 * time.Second}, nil
+	case PlatformQwenwork:
+		return adapterSpec{script: "qwenwork_signin.py", envVar: "QWENWORK_STATE_FILE", timeout: 90 * time.Second}, nil
 	}
 	return adapterSpec{}, fmt.Errorf("不支持的平台：%s", platform)
 }

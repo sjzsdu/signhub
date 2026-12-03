@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-type minimaxProfile struct {
+type userProfile struct {
 	Name   string `json:"name"`
 	Phone  string `json:"phone"`
 	Email  string `json:"email"`
@@ -23,9 +23,9 @@ type minimaxProfile struct {
 // resolveMinimaxProfile asks the MiniMax user-info API for the account's
 // nickname and contact info. Only presentation data is returned; tokens
 // never leave the helper script.
-func resolveMinimaxProfile(credentialPath string) (minimaxProfile, error) {
+func resolveMinimaxProfile(credentialPath string) (userProfile, error) {
 	if st, err := os.Stat(credentialPath); err != nil || st.IsDir() {
-		return minimaxProfile{}, errors.New("登录态文件不存在")
+		return userProfile{}, errors.New("登录态文件不存在")
 	}
 	script := filepath.Join("scripts", "minimax_profile.py")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -35,20 +35,37 @@ func resolveMinimaxProfile(credentialPath string) (minimaxProfile, error) {
 		"MINIMAX_AUTH_FILE="+credentialPath,
 		"SIGNHUB_AUTOSIGN_DIR="+autosignDir(),
 	)
+	return runProfileScript(cmd)
+}
+
+// resolveQwenworkProfile reads 千问办公's /auth/me via a read-only helper.
+func resolveQwenworkProfile(credentialPath string) (userProfile, error) {
+	if st, err := os.Stat(credentialPath); err != nil || st.IsDir() {
+		return userProfile{}, errors.New("登录态文件不存在")
+	}
+	script := filepath.Join("scripts", "qwenwork_profile.py")
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pythonBin(), script)
+	cmd.Env = append(os.Environ(), "QWENWORK_STATE_FILE="+credentialPath)
+	return runProfileScript(cmd)
+}
+
+func runProfileScript(cmd *exec.Cmd) (userProfile, error) {
 	out, err := cmd.Output()
 	if err != nil {
-		return minimaxProfile{}, fmt.Errorf("读取 MiniMax 账号信息失败：%w", err)
+		return userProfile{}, fmt.Errorf("读取账号信息失败：%w", err)
 	}
-	var p minimaxProfile
+	var p userProfile
 	line := strings.TrimSpace(string(out))
 	if idx := strings.LastIndex(line, "\n"); idx >= 0 {
 		line = line[idx+1:]
 	}
 	if err := json.Unmarshal([]byte(line), &p); err != nil {
-		return minimaxProfile{}, errors.New("账号信息返回格式异常")
+		return userProfile{}, errors.New("账号信息返回格式异常")
 	}
 	if p.Error != "" {
-		return minimaxProfile{}, errors.New(p.Error)
+		return userProfile{}, errors.New(p.Error)
 	}
 	return p, nil
 }
@@ -60,10 +77,17 @@ func (a *AccountService) refreshProfile(id string) (Account, error) {
 	if !ok {
 		return Account{}, errors.New("账号不存在")
 	}
-	if acc.Platform != PlatformMinimax {
+	if acc.Platform != PlatformMinimax && acc.Platform != PlatformQwenwork {
 		return acc, nil
 	}
-	p, err := resolveMinimaxProfile(a.Store.CredentialPath(acc))
+	var p userProfile
+	var err error
+	switch acc.Platform {
+	case PlatformMinimax:
+		p, err = resolveMinimaxProfile(a.Store.CredentialPath(acc))
+	case PlatformQwenwork:
+		p, err = resolveQwenworkProfile(a.Store.CredentialPath(acc))
+	}
 	if err != nil {
 		return acc, err
 	}
@@ -81,13 +105,13 @@ func (a *AccountService) refreshProfile(id string) (Account, error) {
 // stay current without blocking the window.
 func (a *AccountService) refreshAllProfiles() {
 	for _, acc := range a.Store.Accounts() {
-		if acc.Platform == PlatformMinimax && acc.Connected {
+		if (acc.Platform == PlatformMinimax || acc.Platform == PlatformQwenwork) && acc.Connected {
 			_, _ = a.refreshProfile(acc.ID)
 		}
 	}
 }
 
-func displayNameFromProfile(p minimaxProfile, fallback string) string {
+func displayNameFromProfile(p userProfile, fallback string) string {
 	if strings.TrimSpace(p.Name) != "" {
 		return strings.TrimSpace(p.Name)
 	}
@@ -97,7 +121,7 @@ func displayNameFromProfile(p minimaxProfile, fallback string) string {
 	return fallback
 }
 
-func identifierFromProfile(p minimaxProfile) string {
+func identifierFromProfile(p userProfile) string {
 	if masked := maskPhone(p.Phone); masked != "" {
 		return masked
 	}

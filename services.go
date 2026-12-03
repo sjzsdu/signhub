@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -254,8 +255,8 @@ func (s *SigninService) runOne(acc Account) SigninRecord {
 	}
 	if res.Credits != nil {
 		switch acc.Platform {
-		case PlatformTrae:
-			// The Trae adapter reports the current total ("当前积分").
+		case PlatformTrae, PlatformCodeBuddy:
+			// These adapters report the current total ("当前积分").
 			rec.Balance = *res.Credits
 			rec.HasBalance = true
 			if strings.EqualFold(res.Result, "CLAIMED") && acc.HasBalance && *res.Credits > acc.Balance {
@@ -268,7 +269,38 @@ func (s *SigninService) runOne(acc Account) SigninRecord {
 			rec.HasCredits = true
 		}
 	}
+	// An explicit earned amount wins over the balance difference.
+	if res.Earned != nil && *res.Earned > 0 {
+		rec.Credits = *res.Earned
+		rec.HasCredits = true
+	}
+	// 千问办公不返回 credits 字段，余额在诊断数据的 daily_credits 里。
+	if acc.Platform == PlatformQwenwork {
+		if v, ok := diagInt(res.Diag, "daily_credits"); ok {
+			rec.Balance = v
+			rec.HasBalance = true
+		}
+	}
 	return s.Store.AddRecord(rec)
+}
+
+// diagInt reads an integer diagnostic value, tolerating JSON's float64.
+func diagInt(diag map[string]any, key string) (int, bool) {
+	v, ok := diag[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		return int(n), true
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i), true
+		}
+	}
+	return 0, false
 }
 
 // applyResult persists the side effects of a run: renewed balance and the

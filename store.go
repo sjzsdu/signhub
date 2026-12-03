@@ -302,6 +302,10 @@ func credentialName(platform string) string {
 		return "trae.storage.json"
 	case PlatformMinimax:
 		return "minimax.auth.json"
+	case PlatformCodeBuddy:
+		return "codebuddy.auth.info"
+	case PlatformQwenwork:
+		return "qwenwork.state.json"
 	}
 	return "credential.json"
 }

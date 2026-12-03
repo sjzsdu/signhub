@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,13 @@ func (a *AccountService) connect(acc Account) (string, error) {
 			return msg, nil
 		}
 		return a.startMcodeLogin(acc)
+	case PlatformCodeBuddy:
+		if err := a.importLocalCodeBuddy(acc); err != nil {
+			return "", err
+		}
+		return "已导入本机 CodeBuddy 登录态", nil
+	case PlatformQwenwork:
+		return a.startQwenworkLogin(acc)
 	}
 	return "", fmt.Errorf("不支持的平台：%s", acc.Platform)
 }
@@ -224,6 +232,124 @@ func localTraeStoragePath() (string, error) {
 	return "", errors.New("未找到本机 Trae 登录态，请先在 Trae 客户端登录")
 }
 
+// codebuddyAuthCandidates mirrors autosign's lookup: CODEBUDDY_AUTH_FILE
+// wins, otherwise the IDE/plugin stores the plaintext auth under the
+// platform config directory.
+func codebuddyAuthCandidates() []string {
+	var out []string
+	if p := os.Getenv("CODEBUDDY_AUTH_FILE"); p != "" {
+		out = append(out, p)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return out
+	}
+	const rel = "CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
+	bases := []string{
+		filepath.Join(home, ".config"),
+		filepath.Join(home, ".local", "share"),
+		filepath.Join(home, "Library", "Application Support"),
+	}
+	if v := os.Getenv("APPDATA"); v != "" {
+		bases = append(bases, v)
+	}
+	if v := os.Getenv("LOCALAPPDATA"); v != "" {
+		bases = append(bases, v)
+	}
+	for _, b := range bases {
+		out = append(out, filepath.Join(b, rel))
+	}
+	return out
+}
+
+func (a *AccountService) importLocalCodeBuddy(acc Account) error {
+	var src string
+	for _, p := range codebuddyAuthCandidates() {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			src = p
+			break
+		}
+	}
+	if src == "" {
+		err := errors.New("未找到本机 CodeBuddy 登录态，请先在 CodeBuddy IDE / 插件登录")
+		a.updateConnectResult(acc.ID, "", err)
+		return err
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		a.updateConnectResult(acc.ID, "", err)
+		return err
+	}
+	if !json.Valid(data) {
+		err := errors.New("本机 CodeBuddy 登录态文件不是有效 JSON")
+		a.updateConnectResult(acc.ID, "", err)
+		return err
+	}
+	if err := writeFile0600(a.Store.CredentialPath(acc), data); err != nil {
+		a.updateConnectResult(acc.ID, "", err)
+		return err
+	}
+	a.updateConnectResult(acc.ID, "已导入本机 CodeBuddy 登录态", nil)
+	return nil
+}
+
+const qwenworkLoginTimeout = 8 * time.Minute
+
+// startQwenworkLogin launches autosign's Playwright login flow in the
+// background. The browser writes directly to this account's credential file.
+func (a *AccountService) startQwenworkLogin(acc Account) (string, error) {
+	script := filepath.Join(autosignDir(), "scripts", "qwenwork_signin.py")
+	if _, err := os.Stat(script); err != nil {
+		return "", errors.New("找不到千问办公登录脚本：" + script)
+	}
+	credPath := a.Store.CredentialPath(acc)
+	if err := os.MkdirAll(filepath.Dir(credPath), 0o700); err != nil {
+		return "", err
+	}
+
+	cmd := exec.Command(pythonBin(), script, "login")
+	cmd.Dir = filepath.Dir(script)
+	cmd.Env = append(os.Environ(), "QWENWORK_STATE_FILE="+credPath)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		a.updateConnectResult(acc.ID, "", err)
+		return "", err
+	}
+
+	go func() {
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err == nil && validStorageState(credPath) {
+				a.updateConnectResult(acc.ID, "已保存千问办公登录态", nil)
+				return
+			}
+			msg := "千问办公登录未完成"
+			if text := strings.TrimSpace(out.String()); text != "" {
+				msg += "：" + truncate(text, 300)
+			}
+			a.updateConnectResult(acc.ID, "", errors.New(msg))
+		case <-time.After(qwenworkLoginTimeout):
+			_ = cmd.Process.Kill()
+			a.updateConnectResult(acc.ID, "", errors.New("等待千问办公登录超时，请重试"))
+		}
+	}()
+
+	return "已打开浏览器，请在窗口中登录千问办公（扫码 / 手机号），登录成功后会自动保存", nil
+}
+
+func validStorageState(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var st storageState
+	return json.Unmarshal(data, &st) == nil && len(st.Cookies) > 0
+}
+
 // importLocalMinimax copies a usable mcode auth file found under
 // ~/.minimax/auth into the account directory.
 func (a *AccountService) importLocalMinimax(acc Account) (string, error) {
@@ -333,8 +459,8 @@ func firstURL(line string) string {
 // cannot find the platform's login state.
 func (a *AccountService) importCredential(acc Account) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:   "选择登录态 JSON 文件",
-		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+		Title:   "选择登录态文件",
+		Filters: []mygo.FileFilter{{Name: "登录态文件", Extensions: []string{"json", "info"}}},
 	})
 	if err != nil {
 		return "", err
@@ -360,6 +486,14 @@ func (a *AccountService) importCredential(acc Account) (string, error) {
 		}
 		err = writeFile0600(a.Store.CredentialPath(acc), data)
 	case PlatformTrae:
+		err = writeFile0600(a.Store.CredentialPath(acc), data)
+	case PlatformCodeBuddy:
+		err = writeFile0600(a.Store.CredentialPath(acc), data)
+	case PlatformQwenwork:
+		var st storageState
+		if json.Unmarshal(data, &st) != nil || len(st.Cookies) == 0 {
+			return "", errors.New("文件不是 Playwright storage_state（缺少 cookies）")
+		}
 		err = writeFile0600(a.Store.CredentialPath(acc), data)
 	default:
 		err = fmt.Errorf("不支持的平台：%s", acc.Platform)
@@ -501,7 +635,7 @@ func (a *AccountService) updateConnectResult(id, note string, err error) {
 	if err == nil && note != "" {
 		emitNotify(fmt.Sprintf("%s：%s", acc.Name, note))
 	}
-	if err == nil && acc.Platform == PlatformMinimax {
+	if err == nil && (acc.Platform == PlatformMinimax || acc.Platform == PlatformQwenwork) {
 		_, _ = a.refreshProfile(acc.ID)
 	}
 }

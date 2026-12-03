@@ -2,9 +2,11 @@ package main
 
 // Platform IDs of the adapters SignHub supports.
 const (
-	PlatformDoubao  = "doubao"
-	PlatformTrae    = "trae"
-	PlatformMinimax = "minimax"
+	PlatformDoubao    = "doubao"
+	PlatformTrae      = "trae"
+	PlatformMinimax   = "minimax"
+	PlatformCodeBuddy = "codebuddy"
+	PlatformQwenwork  = "qwenwork"
 )
 
 // PlatformInfo describes a platform shown in the "add account" picker.
@@ -20,6 +22,8 @@ var Platforms = []PlatformInfo{
 	{ID: PlatformDoubao, Name: "豆包", LoginHint: "打开豆包网页，扫码登录后自动捕获登录态"},
 	{ID: PlatformTrae, Name: "Trae", LoginHint: "从本机已登录的 Trae 客户端导入登录态"},
 	{ID: PlatformMinimax, Name: "MiniMax", LoginHint: "复用本机 mcode 登录态，或启动设备码授权"},
+	{ID: PlatformCodeBuddy, Name: "CodeBuddy", LoginHint: "从本机 CodeBuddy 插件导入登录态"},
+	{ID: PlatformQwenwork, Name: "千问办公", LoginHint: "打开浏览器登录千问办公，登录成功后自动保存登录态"},
 }
 
 // Account is one platform account. Credentials live in
@@ -34,7 +38,7 @@ type Account struct {
 	CredentialFile string `json:"credentialFile"`
 	LastError      string `json:"lastError"`
 	// DisplayName and Identifier are resolved from the platform credential
-	// when the platform exposes them (currently MiniMax). Name stays the
+	// when the platform exposes them (MiniMax / 千问办公). Name stays the
 	// user-editable alias and is the fallback.
 	DisplayName string `json:"displayName"`
 	Identifier  string `json:"identifier"`
@@ -73,6 +77,9 @@ type AdapterResult struct {
 	Report  string         `json:"report"`
 	Diag    map[string]any `json:"diag"`
 	Credits *int           `json:"credits"`
+	// Earned is the amount awarded by this run when the adapter reports it
+	// separately from Credits (e.g. CodeBuddy's credits is the total).
+	Earned *int `json:"earned"`
 }
 
 // Settings are the user's persisted preferences.

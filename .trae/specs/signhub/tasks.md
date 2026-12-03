@@ -335,3 +335,18 @@
 - **Acceptance Criteria Addressed**: AC-14
 - **Test Requirements**:
   - `rule` TR-21.1: CLAIMED 累加、ALREADY 不累加、重启保留、旧数据回填。
+
+## Task 22: 接入 CodeBuddy 与千问办公
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 21
+- **Completion Evidence**:
+  - 平台常量/卡片新增 `codebuddy`、`qwenwork`；凭据文件分别为 `codebuddy.auth.info`、`qwenwork.state.json`（0600）。
+  - CodeBuddy：从 `~/.local/share|~/.config|~/Library/Application Support` 的 `CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info` 自动导入，支持文件选择兜底；本机实测 `status` 返回 `ALREADY`、`credits=900`。
+  - 千问办公：后台调用 `qwenwork_signin.py login` 打开浏览器，成功后校验 storage_state 并更新登录态；登录脚本在缺少 Google Chrome 时回退 Playwright Chromium。
+  - 结果映射：CodeBuddy `credits`→当前积分；千问 `diag.daily_credits`→当前积分；CodeBuddy CLAIMED 额外输出 `earned`，用于「本次获得」与累计。
+  - 新增只读 `scripts/qwenwork_profile.py` 解析 `/auth/me`，登录后自动填充昵称/脱敏手机号。
+  - `go vet ./...`、`go test ./...`、`tsc --noEmit` 通过。
+- **Acceptance Criteria Addressed**: AC-15
+- **Test Requirements**:
+  - `rule` TR-22.1: 真实账号各跑一次签到并核对看板数据。

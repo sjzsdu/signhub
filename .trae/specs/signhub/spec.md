@@ -12,12 +12,12 @@
 - 让签到状态可视：一张看板看清今天每个账号、每个平台签了没、失败原因。
 - 多账号一等公民：账号之间登录态完全隔离，互不覆盖。
 - 变"失效救火"为"到期预防"：登录态过期前提醒，一键续期。
-- MVP 跑通三种登录机制各一个平台：浏览器 cookie（豆包）、客户端 token（Trae）、OAuth（MiniMax）。
+- MVP 跑通三种登录机制各一个平台：浏览器 cookie（豆包）、客户端 token（Trae）、OAuth（MiniMax）。第二轮扩展了本地插件登录态（CodeBuddy）与网页登录（千问办公）。
 
 ## Non-Goals
 - 不做云端托管 / SaaS（账号凭据只存本地）。
 - MVP 不做积分趋势图、月度资产报表（先展示当前状态，报表列为后续）。
-- MVP 不做社区共享适配规则（先内置 3 个平台 adapter，规则订阅列为后续）。
+- MVP 不做社区共享适配规则（先内置 5 个平台 adapter，规则订阅列为后续）。
 - 不做代签到绕过机制的对抗性开发；定位为"辅助工具"，接受平台变更可能导致适配失效。
 - 不迁移 autosign 仓库；autosign 继续独立存在，其已验证的签到逻辑作为 MVP adapter 的桥接来源。
 
@@ -34,7 +34,7 @@
 ## Functional Requirements
 
 ### 账号与登录态
-- **FR-1**：用户可添加账号：选择平台（豆包/Trae/MiniMax）+ 输入账号别名，创建一条账号记录。
+- **FR-1**：用户可添加账号：选择平台（豆包/Trae/MiniMax/CodeBuddy/千问办公）+ 输入账号别名，创建一条账号记录。
 - **FR-2**：添加账号后，应用打开一个独立 webview 窗口加载该平台登录页，用户正常完成登录；登录成功后应用自动捕获该平台登录态（豆包：域名 cookie；Trae：客户端 token；MiniMax：OAuth token）并存入该账号专属目录。
 - **FR-3**：每个账号的登录态存储在独立路径，账号之间互不读取、互不覆盖。
 - **FR-4**：用户可删除账号（连同其登录态文件）。
@@ -57,6 +57,7 @@
 - **FR-17**：无账号时提供空状态引导（添加账号 → 完成登录 → 设置每日时间）。
 - **FR-18**：应用在 Linux 桌面（任务栏/窗口）显示自己的图标；`mygo dev` 与生产构建一致，不得回退到默认/空白图标。
 - **FR-19**：按账号累计统计「通过本软件签到成功获得的积分」并在看板与详情中显示；累计值持久化、单调递增，不受历史记录条数上限影响。
+- **FR-20**：支持 CodeBuddy 与千问办公：CodeBuddy 从本机插件登录态导入；千问办公调用 autosign 的 `login` 打开浏览器登录并保存 storage_state。两者的签到结果映射为「当前积分」（CodeBuddy `total_credits`、千问 `daily_credits`），不冒充「本次获得」。
 
 ## Non-Functional Requirements
 - **NFR-1（安全）**：所有登录态文件以 0600 权限存储在用户本地数据目录；任何日志/输出不得打印 cookie/token 明文。
@@ -184,6 +185,11 @@
 - **Type**: `rule`
 - **Pass Condition**: 每次 `CLAIMED` 且带本次获得积分时，账号 `earnedCredits` 增加对应值；`ALREADY/PENDING/ERROR` 不增加；重启后数值保留；看板「累计获得」列与详情「本软件累计获得」一致
 - **Evidence**: `go test ./...`（`TestStoreEarnedCreditsAccumulate`）+ 界面复看
+
+### AC-15：CodeBuddy / 千问办公
+- **Type**: `rule`
+- **Pass Condition**: 添加弹窗出现两个新平台；CodeBuddy 能从本机插件登录态导入并签到成功，看板「当前积分」显示 `total_credits`；千问办公能拉起浏览器完成登录并在看板显示 `daily_credits`；失败时展示可操作的错误原因
+- **Evidence**: 真实账号各跑一次 + 看板截图/复看
 
 ## Open Questions
 - [x] ~~MyGo `CookiesModule` 是否支持按域名过滤读取第三方 httpOnly cookie？~~ **已验证（Task 2）**：支持，`session.Cookies.List(CookieFilter{Domain:"doubao.com"})` 可读到 `sessionid` 且 `HTTPOnly=true`。架构确定：**每账号一个 `mygo.NewSession(name)` 独立会话**，天然隔离 cookie/storage，并可 `Set` 导入 autosign 的 storage_state 完成续期。

@@ -12,7 +12,13 @@ let runningAll = false;
 let busyIds = new Set<string>();
 let modalPlatform: string | null = null;
 
-const PLATFORM_NAMES: Record<string, string> = { doubao: "豆包", trae: "Trae", minimax: "MiniMax" };
+const PLATFORM_NAMES: Record<string, string> = {
+  doubao: "豆包",
+  trae: "Trae",
+  minimax: "MiniMax",
+  codebuddy: "CodeBuddy",
+  qwenwork: "千问办公",
+};
 
 type PillKind = "ok" | "pending" | "error" | "idle";
 
@@ -183,7 +189,7 @@ function renderDetail(): void {
           acc.connected ? "去续期 / 重新连接" : "连接账号"
         }</button>
         ${
-          acc.platform === "minimax"
+          acc.platform === "minimax" || acc.platform === "qwenwork"
             ? `<button class="small" data-action="profile" data-id="${escapeHtml(acc.id)}">刷新账号信息</button>`
             : ""
         }
