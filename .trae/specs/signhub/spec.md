@@ -58,6 +58,7 @@
 - **FR-18**：应用在 Linux 桌面（任务栏/窗口）显示自己的图标；`mygo dev` 与生产构建一致，不得回退到默认/空白图标。
 - **FR-19**：按账号累计统计「通过本软件签到成功获得的积分」并在看板与详情中显示；累计值持久化、单调递增，不受历史记录条数上限影响。
 - **FR-20**：支持 CodeBuddy 与千问办公：CodeBuddy 从本机插件登录态导入；千问办公调用 autosign 的 `login` 打开浏览器登录并保存 storage_state。两者的签到结果映射为「当前积分」（CodeBuddy `total_credits`、千问 `daily_credits`），不冒充「本次获得」。
+- **FR-21**：每日定时首轮执行后，对结果为 `INACTIVE / NETWORK / ERROR / PENDING` 的账号每 30 分钟自动重试，直到成功或 23:30；`NO_AUTH / NO_SESSION` 不自动重试，避免无效重复。
 
 ## Non-Functional Requirements
 - **NFR-1（安全）**：所有登录态文件以 0600 权限存储在用户本地数据目录；任何日志/输出不得打印 cookie/token 明文。
@@ -190,6 +191,12 @@
 - **Type**: `rule`
 - **Pass Condition**: 添加弹窗出现两个新平台；CodeBuddy 能从本机插件登录态导入并签到成功，看板「当前积分」显示 `total_credits`；千问办公能拉起浏览器完成登录并在看板显示 `daily_credits`；失败时展示可操作的错误原因
 - **Evidence**: 真实账号各跑一次 + 看板截图/复看
+
+### AC-16：未开放自动重试
+- **Type**: `rule`
+- **Pass Condition**: 首轮结果为 `INACTIVE` 的账号在 30 分钟后被自动重跑；`NO_AUTH/NO_SESSION` 不重试；23:30 后停止；重试成功后不再重跑
+- **Evidence**: `go test ./...`（`TestRetryableResult` / `TestLatestRecordsByAccount`）+ 观察到 Trae 账号被自动重跑
+
 
 ## Open Questions
 - [x] ~~MyGo `CookiesModule` 是否支持按域名过滤读取第三方 httpOnly cookie？~~ **已验证（Task 2）**：支持，`session.Cookies.List(CookieFilter{Domain:"doubao.com"})` 可读到 `sessionid` 且 `HTTPOnly=true`。架构确定：**每账号一个 `mygo.NewSession(name)` 独立会话**，天然隔离 cookie/storage，并可 `Set` 导入 autosign 的 storage_state 完成续期。

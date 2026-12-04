@@ -350,3 +350,16 @@
 - **Acceptance Criteria Addressed**: AC-15
 - **Test Requirements**:
   - `rule` TR-22.1: 真实账号各跑一次签到并核对看板数据。
+
+## Task 23: 未开放结果自动重试
+- **Status**: `completed`
+- **Priority**: high
+- **Depends On**: Task 22
+- **Completion Evidence**:
+  - 调度器在每日首轮后，对最新结果为 `INACTIVE/NETWORK/ERROR/PENDING` 的已连接账号每 30 分钟重跑，23:30 截止；`NO_AUTH/NO_SESSION` 不重试。
+  - 定时首轮改为「到点或已过点」触发，应用晚启动也不会漏签当天。
+  - 看板状态文案改为「未开放·自动重试」；每次自动重试发出 notify。
+  - 新增 `scheduler_test.go`；`go test ./...`、`tsc --noEmit` 通过。
+- **Acceptance Criteria Addressed**: AC-16
+- **Test Requirements**:
+  - `rule` TR-23.1: 构造 INACTIVE 记录，验证 30 分钟后被自动重跑且 `NO_SESSION` 不重跑。
