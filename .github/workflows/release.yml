@@ -68,7 +68,9 @@ jobs:
             # 没有 Developer ID 时使用 ad-hoc 签名，避免构建失败
             extra=(-sign -)
           fi
-          npx --no-install mygo build -platform "${{ matrix.platform }}" -o out "${extra[@]}"
+          # Windows 上 npx 找不到 bun 安装的 mygo 可执行文件，会退化成去
+          # registry 拉取同名的 mygo 包并失败；直接调用 mygo-cli 入口更稳。
+          node node_modules/mygo-cli/bin/mygo.js build -platform "${{ matrix.platform }}" -o out "${extra[@]}"
 
       - name: Collect artifacts with tag in filename
         shell: bash
