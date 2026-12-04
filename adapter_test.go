@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+// autosignFixture 指向 autosign 仓库里一份已验证的登录态文件。路径由
+// SIGNHUB_AUTOSIGN_DIR（缺省 ~/Codes/autosign）拼出来，因此在没有该仓库的
+// 机器上，调用方会走 skip 而不是失败。
+func autosignFixture(parts ...string) string {
+	return filepath.Join(append([]string{autosignDir()}, parts...)...)
+}
+
 // TestAdaptersIntegration runs the real autosign scripts against captured
 // credentials. It needs the machine's login state, so it only runs with
 // SIGNHUB_IT=1.
@@ -23,9 +30,9 @@ func TestAdaptersIntegration(t *testing.T) {
 		platform string
 		cred     string
 	}{
-		{"doubao", PlatformDoubao, "/home/sjz/Codes/autosign/accounts/b/doubao.state.json"},
+		{"doubao", PlatformDoubao, autosignFixture("accounts", "b", "doubao.state.json")},
 		{"trae", PlatformTrae, filepath.Join(home, ".config", "Trae CN", "User", "globalStorage", "storage.json")},
-		{"minimax", PlatformMinimax, "/home/sjz/Codes/autosign/accounts/b/minimax-auth.json"},
+		{"minimax", PlatformMinimax, autosignFixture("accounts", "b", "minimax-auth.json")},
 	}
 	for _, tc := range cases {
 		tc := tc

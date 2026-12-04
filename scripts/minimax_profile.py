@@ -11,7 +11,8 @@ def load_module(path):
 
 
 def main():
-    autosign = os.environ.get("SIGNHUB_AUTOSIGN_DIR", "/home/sjz/Codes/autosign")
+    default = os.path.join(os.path.expanduser("~"), "Codes", "autosign")
+    autosign = os.environ.get("SIGNHUB_AUTOSIGN_DIR") or default
     path = os.path.join(autosign, "scripts", "minimax_signin.py")
     try:
         m = load_module(path)

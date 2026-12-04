@@ -7,7 +7,7 @@ import (
 )
 
 func TestMiniMaxCredentialCopyAndBackup(t *testing.T) {
-	src := "/home/sjz/Codes/autosign/accounts/b/minimax-auth.json"
+	src := autosignFixture("accounts", "b", "minimax-auth.json")
 	if _, err := os.Stat(src); err != nil {
 		t.Skipf("credential not available: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestResolveMinimaxProfile(t *testing.T) {
 	if os.Getenv("SIGNHUB_IT") == "" {
 		t.Skip("set SIGNHUB_IT=1 to call the MiniMax user-info API")
 	}
-	src := "/home/sjz/Codes/autosign/accounts/b/minimax-auth.json"
+	src := autosignFixture("accounts", "b", "minimax-auth.json")
 	if _, err := os.Stat(src); err != nil {
 		t.Skipf("credential not available: %v", err)
 	}

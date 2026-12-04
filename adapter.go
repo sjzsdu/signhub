@@ -13,13 +13,22 @@ import (
 	"time"
 )
 
-const defaultAutosignDir = "/home/sjz/Codes/autosign"
+// autosignSubdirName 是 autosign 仓库的约定位置：与 SignHub 同级放在家目录下的
+// Codes/autosign。真实路径始终优先取 SIGNHUB_AUTOSIGN_DIR，因此换机器、换目录
+// 布局都只需要设一个环境变量，不用改代码。
+func defaultAutosignDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "Codes", "autosign")
+}
 
 func autosignDir() string {
 	if v := os.Getenv("SIGNHUB_AUTOSIGN_DIR"); strings.TrimSpace(v) != "" {
 		return v
 	}
-	return defaultAutosignDir
+	return defaultAutosignDir()
 }
 
 func pythonBin() string {
@@ -71,7 +80,7 @@ func runAdapter(parent context.Context, acc Account, credentialPath string) Adap
 	if _, err := os.Stat(scriptPath); err != nil {
 		return AdapterResult{
 			Result: "ERROR",
-			Report: "找不到签到脚本：" + spec.script,
+			Report: "找不到签到脚本：" + spec.script + missingScriptHint(),
 			Diag:   map[string]any{"reason": "adapter script missing", "dir": autosignDir()},
 		}
 	}
@@ -106,6 +115,16 @@ func runAdapter(parent context.Context, acc Account, credentialPath string) Adap
 		msg += "，stderr：" + truncate(stderr.String(), 300)
 	}
 	return AdapterResult{Result: "ERROR", Report: msg}
+}
+
+// missingScriptHint 在脚本找不到时给出可操作的下一步：告诉用户当前查找的目录，
+// 以及用 SIGNHUB_AUTOSIGN_DIR 指向自己的 autosign 仓库。
+func missingScriptHint() string {
+	dir := autosignDir()
+	if strings.TrimSpace(dir) == "" {
+		return "。请设置环境变量 SIGNHUB_AUTOSIGN_DIR 指向 autosign 仓库根目录"
+	}
+	return "（查找目录 " + dir + "）。请设置 SIGNHUB_AUTOSIGN_DIR 指向 autosign 仓库根目录"
 }
 
 func parseAdapterResult(out string) (AdapterResult, bool) {

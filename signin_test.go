@@ -22,9 +22,9 @@ func TestRunAllIsolation(t *testing.T) {
 		name, platform, src string
 	}
 	seeds := []seed{
-		{"a-doubao", PlatformDoubao, "/home/sjz/Codes/autosign/accounts/b/doubao.state.json"},
+		{"a-doubao", PlatformDoubao, autosignFixture("accounts", "b", "doubao.state.json")},
 		{"a-trae", PlatformTrae, filepath.Join(home, ".config", "Trae CN", "User", "globalStorage", "storage.json")},
-		{"a-minimax", PlatformMinimax, "/home/sjz/Codes/autosign/accounts/b/minimax-auth.json"},
+		{"a-minimax", PlatformMinimax, autosignFixture("accounts", "b", "minimax-auth.json")},
 		{"broken", PlatformTrae, ""},
 	}
 	for _, sd := range seeds {
