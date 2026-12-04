@@ -74,6 +74,11 @@ export interface SigninRecord {
 export const AccountService = {
   /** Connect starts the platform-specific login/capture flow for an account. */
   connect: bind<[string], string>("AccountService.Connect", (id: string) => [id]),
+  /**
+   * ConnectFresh is used by the "renew" action: it skips reusing any local
+   * login state and always starts a fresh authorization.
+   */
+  connectFresh: bind<[string], string>("AccountService.ConnectFresh", (id: string) => [id]),
   /** Create adds an account. Call Connect to obtain its login state. */
   create: bind<[string, string], Account>("AccountService.Create", (name: string, platform: string) => [name, platform]),
   /** Delete removes an account and its credentials. */

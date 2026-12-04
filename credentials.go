@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,15 @@ func (a *AccountService) connect(acc Account) (string, error) {
 		return a.startQwenworkLogin(acc)
 	}
 	return "", fmt.Errorf("不支持的平台：%s", acc.Platform)
+}
+
+// connectFresh backs the renew action. Renewals must not silently reuse the
+// same local login state that just failed.
+func (a *AccountService) connectFresh(acc Account) (string, error) {
+	if acc.Platform == PlatformMinimax {
+		return a.startMcodeLogin(acc)
+	}
+	return a.connect(acc)
 }
 
 // connectDoubao opens the doubao page in an isolated per-account session
@@ -353,15 +363,55 @@ func validStorageState(path string) bool {
 // importLocalMinimax copies a usable mcode auth file found under
 // ~/.minimax/auth into the account directory.
 func (a *AccountService) importLocalMinimax(acc Account) (string, error) {
-	files := minimaxAuthCandidates()
-	for _, src := range files {
-		if err := copyMinimaxAuth(src, a.Store.CredentialPath(acc)); err == nil {
-			a.updateConnectResult(acc.ID, "已导入 mcode 登录态", nil)
-			return "已导入本机 mcode 登录态", nil
+	credPath := a.Store.CredentialPath(acc)
+	for _, src := range minimaxAuthCandidates() {
+		if err := copyMinimaxAuth(src, credPath); err != nil {
+			continue
 		}
+		// 文件存在不代表 token 可用：refresh token 失效时仍会签到失败，
+		// 必须先用 status 验证，避免把坏登录态标记成“已连接”。
+		if err := verifyMinimaxCredential(credPath); err != nil {
+			continue
+		}
+		a.updateConnectResult(acc.ID, "已导入 mcode 登录态", nil)
+		return "已导入本机 mcode 登录态", nil
 	}
 	a.updateConnectResult(acc.ID, "", errors.New("未找到可用的 mcode 登录态"))
 	return "", errors.New("未找到可用的 mcode 登录态")
+}
+
+// verifyMinimaxCredential runs the read-only status mode to confirm the
+// imported token can actually authenticate.
+func verifyMinimaxCredential(credPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, pythonBin(), filepath.Join(autosignDir(), "scripts", "minimax_signin.py"), "status")
+	cmd.Dir = autosignDir()
+	cmd.Env = append(os.Environ(), "MINIMAX_AUTH_FILE="+credPath)
+	out, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	line := strings.TrimSpace(string(out))
+	if i := strings.LastIndex(line, "\n"); i >= 0 {
+		line = line[i+1:]
+	}
+	var res struct {
+		Result string `json:"result"`
+		Report string `json:"report"`
+	}
+	if json.Unmarshal([]byte(line), &res) != nil {
+		return errors.New("mcode 登录态校验失败")
+	}
+	switch res.Result {
+	case "NO_SESSION", "NO_AUTH", "ERROR", "NETWORK":
+		msg := res.Report
+		if msg == "" {
+			msg = "mcode 登录态不可用"
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // startMcodeLogin backs up existing mcode auth, then runs the device-code
@@ -378,13 +428,35 @@ func (a *AccountService) startMcodeLogin(acc Account) (string, error) {
 		return "", errors.New(msg)
 	}
 
+	credPath := a.Store.CredentialPath(acc)
+	accountDir := filepath.Dir(credPath)
+	if err := os.MkdirAll(accountDir, 0o700); err != nil {
+		return "", err
+	}
+	// 清掉上次中断留下的临时登录目录。
+	if stale, err := filepath.Glob(filepath.Join(accountDir, ".mcode-login-*")); err == nil {
+		for _, d := range stale {
+			_ = os.RemoveAll(d)
+		}
+	}
+	// 用独立的 MINIMAX_DATA_DIR，避免 mcode 因为全局已有登录态而直接返回
+	// “Already signed in”，也避免影响本机其它 mcode 使用。
+	tmpDir, err := os.MkdirTemp(accountDir, ".mcode-login-")
+	if err != nil {
+		return "", err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+
 	cmd := exec.Command(bin, "login", "--no-browser")
+	cmd.Env = append(os.Environ(), "MINIMAX_DATA_DIR="+tmpDir)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cleanup()
 		return "", err
 	}
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
+		cleanup()
 		return "", err
 	}
 
@@ -409,10 +481,22 @@ func (a *AccountService) startMcodeLogin(acc Account) (string, error) {
 	}()
 
 	go func() {
+		defer cleanup()
 		deadline := time.NewTimer(5 * time.Minute)
 		defer deadline.Stop()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
+		imported := func() bool {
+			src := minimaxAuthFileIn(tmpDir)
+			if src == "" || !minimaxAuthUsable(src) {
+				return false
+			}
+			if err := copyMinimaxAuth(src, credPath); err != nil {
+				return false
+			}
+			a.updateConnectResult(acc.ID, "已导入 mcode 登录态", nil)
+			return true
+		}
 		for {
 			select {
 			case <-deadline.C:
@@ -420,21 +504,15 @@ func (a *AccountService) startMcodeLogin(acc Account) (string, error) {
 				a.updateConnectResult(acc.ID, "", errors.New("等待 MiniMax 授权超时，请重试"))
 				return
 			case <-exited:
-				if src := bestMinimaxAuthFile(); src != "" {
-					if err := copyMinimaxAuth(src, a.Store.CredentialPath(acc)); err == nil {
-						a.updateConnectResult(acc.ID, "已导入 mcode 登录态", nil)
-						return
-					}
+				if imported() {
+					return
 				}
 				a.updateConnectResult(acc.ID, "", errors.New("mcode 授权未完成"))
 				return
 			case <-ticker.C:
-				if src := bestMinimaxAuthFile(); src != "" {
-					if err := copyMinimaxAuth(src, a.Store.CredentialPath(acc)); err == nil {
-						_ = cmd.Process.Kill()
-						a.updateConnectResult(acc.ID, "已导入 mcode 登录态", nil)
-						return
-					}
+				if imported() {
+					_ = cmd.Process.Kill()
+					return
 				}
 			}
 		}
@@ -442,10 +520,62 @@ func (a *AccountService) startMcodeLogin(acc Account) (string, error) {
 
 	select {
 	case u := <-urlCh:
-		return "已启动 MiniMax 设备码授权，请在浏览器打开：" + u + " 完成授权", nil
+		openAuthWindow("SignHub - MiniMax 授权", u)
+		return "已打开 MiniMax 授权窗口，完成授权后会自动导入登录态", nil
 	case <-time.After(3 * time.Second):
 		return "已启动 MiniMax 设备码授权，请按终端/浏览器提示完成登录", nil
 	}
+}
+
+// minimaxAuthFileIn finds the auth.json written by an isolated mcode login.
+func minimaxAuthFileIn(dir string) string {
+	var found string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Name() == "auth.json" {
+			found = p
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// minimaxAuthUsable guards against copying a half-written file.
+func minimaxAuthUsable(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Records map[string]struct {
+			AccessToken string  `json:"accessToken"`
+			ExpiresAtMs float64 `json:"expiresAtMs"`
+		} `json:"records"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return false
+	}
+	now := float64(time.Now().UnixMilli())
+	for _, r := range doc.Records {
+		if strings.TrimSpace(r.AccessToken) != "" && r.ExpiresAtMs > now {
+			return true
+		}
+	}
+	return false
+}
+
+func openAuthWindow(title, url string) {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:  title,
+		URL:    url,
+		Width:  900,
+		Height: 720,
+	})
+	win.OnClosed(func() {})
+	win.Focus()
 }
 
 var urlPattern = regexp.MustCompile(`https?://[^\s"'<>]+`)
@@ -546,6 +676,10 @@ func bestMinimaxAuthFile() string {
 				continue
 			}
 			exp, _ := m["expiresAtMs"].(float64)
+			// 已过期的 token 不能当作可用的续期结果。
+			if exp > 0 && exp <= float64(time.Now().UnixMilli()) {
+				continue
+			}
 			if bestPath == "" || exp >= bestExpiry {
 				bestPath, bestExpiry = p, exp
 			}

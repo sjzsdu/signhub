@@ -12,6 +12,17 @@ let runningAll = false;
 let busyIds = new Set<string>();
 let modalPlatform: string | null = null;
 
+const RESULT_LABELS: Record<string, string> = {
+  CLAIMED: "签到成功",
+  ALREADY: "今日已签到",
+  PENDING: "今日待签到",
+  INACTIVE: "活动未开放",
+  NO_SESSION: "登录态失效",
+  NO_AUTH: "未连接",
+  NETWORK: "网络异常",
+  ERROR: "签到失败",
+};
+
 const PLATFORM_NAMES: Record<string, string> = {
   doubao: "豆包",
   trae: "Trae",
@@ -31,7 +42,7 @@ function statusOf(rec: SigninRecord | undefined): Status {
   if (!rec) return { kind: "idle", label: "待签" };
   const r = rec.result.toUpperCase();
   if (r === "OK" || r === "CLAIMED" || r === "ALREADY") return { kind: "ok", label: "已签" };
-  if (r === "PENDING" || r === "INACTIVE") return { kind: "pending", label: "未开放" };
+  if (r === "PENDING" || r === "INACTIVE") return { kind: "pending", label: "未开放·自动重试" };
   return { kind: "error", label: "失败" };
 }
 
@@ -231,7 +242,7 @@ async function signin(id: string): Promise<void> {
   render();
   try {
     const rec = await SigninService.run(id);
-    toast(`${labelOf(acc)}：${rec.result} · ${rec.report}`, 7000);
+    toast(`${labelOf(acc)}：${RESULT_LABELS[rec.result] ?? rec.result} · ${rec.report}`, 7000);
     await load();
   } catch (err) {
     toast(errorText(err), 8000);
@@ -241,11 +252,11 @@ async function signin(id: string): Promise<void> {
   }
 }
 
-async function connect(id: string): Promise<void> {
+async function connect(id: string, fresh = false): Promise<void> {
   const acc = accounts.find((a) => a.id === id);
   if (!acc) return;
   try {
-    const msg = await AccountService.connect(id);
+    const msg = fresh ? await AccountService.connectFresh(id) : await AccountService.connect(id);
     toast(msg, 8000);
     await load();
   } catch (err) {
@@ -316,7 +327,7 @@ function handleAction(action: string, id: string): void {
       void signin(id);
       break;
     case "renew":
-      void connect(id);
+      void connect(id, true);
       break;
     case "delete":
       void remove(id);

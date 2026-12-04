@@ -91,6 +91,16 @@ func (a *AccountService) Connect(id string) (string, error) {
 	return a.connect(acc)
 }
 
+// ConnectFresh is used by the "renew" action: it skips reusing any local
+// login state and always starts a fresh authorization.
+func (a *AccountService) ConnectFresh(id string) (string, error) {
+	acc, ok := a.Store.Get(id)
+	if !ok {
+		return "", errors.New("账号不存在")
+	}
+	return a.connectFresh(acc)
+}
+
 // ImportCredential lets the user pick a login-state JSON file for an
 // account when automatic discovery cannot find one.
 func (a *AccountService) ImportCredential(id string) (string, error) {
