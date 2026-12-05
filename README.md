@@ -29,7 +29,8 @@ SignHub 是一个用 [MyGo](https://github.com/egoist/mygo)（纯 Go + 系统 We
 - **手动与定时签到**：随时点"立即签到"，或设一个每日时间自动跑全部启用账号（默认 09:00）。定时触发按「到点或已过点」判断，应用开得晚了也不会漏签当天。
 - **未开放自动重试**：首轮跑完后，对结果为 `INACTIVE / NETWORK / ERROR / PENDING` 的账号每 30 分钟自动重跑，直到成功或 23:30 截止；`NO_AUTH / NO_SESSION` 这类凭据问题不重试，避免无意义地反复打平台。
 - **失败可归因**：结果码带中文语义（签到成功 / 今日已签到 / 今日待签到 / 活动未开放 / 登录态失效 / 未连接 / 网络异常 / 签到失败），行内直接显示原因，详情面板展开 adapter 返回的完整诊断 JSON。
-- **故障隔离**：单个账号签到失败不会阻断其余账号，定时任务逐个执行、逐个记录。
+- **故障隔离**：单个账号签到失败不会阻断其余账号；`RunAll` 以并发上限 2 跑完全部启用账号，逐个记录结果。
+- **常驻托盘**：关闭窗口是隐藏到托盘而不是退出，托盘菜单提供打开主界面、立即签到、开机自启与退出；开机自启启动时直接驻留托盘，不弹窗口。
 - **积分口径诚实**：「当前余额」和「本次获得」分列展示，平台真给出总余额才显示余额，否则显示 `—`，不把单次奖励冒充总资产。
 - **本软件累计获得**：只统计经由 SignHub 签到成功拿到的积分，单调递增、重启保留，不受历史记录条数上限（500 条）影响。
 - **身份展示与脱敏**：账号名优先用平台可解析的身份（昵称 + 脱敏手机号 / 邮箱），落库前脱敏，别名可随时重命名。
@@ -59,6 +60,7 @@ Go backend
     scheduler.go     每日到点 RunAll + 失败自动重试
     store.go         JSON 落盘，凭据 0600
     profile.go       身份解析与脱敏
+    appinfo.go       版本与构建身份（MetaService）
     |
     |  subprocess · 环境变量注入该账号的凭据路径
     v
@@ -79,9 +81,10 @@ autosign 仓库   scripts/<platform>_signin.py
 ## 目录结构
 
 ```
-main.go            应用入口：绑定服务、建窗口、起调度
+main.go            应用入口：绑定服务、建窗口、起调度、托盘菜单
 models.go          平台注册表与 Account / SigninRecord 数据模型
 services.go        AccountService 与 SigninService（暴露给前端的 IPC 方法）
+appinfo.go         MetaService 与版本身份：tag → 注入 → 界面
 credentials.go     五种登录态的捕获、导入与校验
 adapter.go         autosign 脚本桥接层与结果解析
 profile.go         账号身份解析与手机号 / 邮箱脱敏
@@ -129,11 +132,23 @@ bun run dev:android
 go test ./...        # 单元测试
 ```
 
-推一个 `v*` tag 即触发跨平台发布（linux/amd64、linux/arm64、darwin/universal、windows/amd64），产物挂到 GitHub Release：
+## 版本与发布
+
+版本号的唯一来源是 **git tag**，没有第二处需要手工同步的副本：
+
+- `mygo.config.ts` 加载时执行 `git describe --tags --dirty` 推导版本；
+- `mygo build` 把它注入 `mygo.packageVersion`（Go 侧故意**不调用** `SetVersion`，那行会盖掉注入值）；
+- `App.Version()` 读回它，用于窗口标题、托盘提示与看板头部副标题，形如 `v0.1.0 (2e6f2d0)`。
+
+在 `v0.1.0` tag 上构建得到 `v0.1.0`；tag 之后的开发构建得到 `0.1.0-3-ge4bdcbd`，工作区未提交时再加 `-dirty`——本地跑起来的二进制因此总能对上某个具体提交。commit 短哈希来自 Go 自带的 `-buildvcs`，不需要构建脚本参与。
+
+推 tag 即触发跨平台发布（linux/amd64、linux/arm64、darwin/universal、windows/amd64），产物挂到 GitHub Release：
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 ```
+
+Release 流水线会先断言 `git describe --tags --dirty` 等于触发发布的 tag，不一致就直接失败，避免发出版本号对不上的产物。注意它依赖完整历史（workflow 里已设 `fetch-depth: 0`）——浅克隆拿不到 tag 时版本会退化成兜底字面值。
 
 ## 数据与安全
 
@@ -152,7 +167,7 @@ SIGNHUB_IT=1 go test ./... -run 'TestAdaptersIntegration|TestRunAllIsolation' -v
 
 - **豆包当前总余额**没有可用接口。签到活动接口的 `progress.total_amount` 是"累计获得额度"而不是剩余额度，容易被误读，因此宁可不显示。
 - **MiniMax** 平台只提供 7 天签到面板，没有总积分字段。
-- 定时任务要求应用进程在跑：关闭窗口即退出，暂无关窗后台常驻 / 开机自启。
+- 签到依赖本地进程：窗口可以关到托盘，但托盘也不能关机的时段不会跑；要真正每天不漏，需要打开托盘菜单里的「开机自启」。
 - 桌面应用形态，移动端仅保留 `dev:ios` / `dev:android` 骨架，未实装。
 - 平台接口一改，adapter 就可能失效。定位是**辅助工具**，不做对抗性绕过开发。
 
@@ -161,7 +176,7 @@ SIGNHUB_IT=1 go test ./... -run 'TestAdaptersIntegration|TestRunAllIsolation' -v
 - 多平台同账号的矩阵视图（当前 MVP 一个账号绑定一个平台）
 - 积分趋势图与月度资产报表
 - 纯 HTTP 平台的 Go 原生 adapter，去掉 Python 依赖
-- 关窗常驻托盘 + 开机自启
+- 自动更新的发布通道（MyGo 的 updates 能力尚未启用）
 - 可订阅的 adapter 规则，平台变更后不用等发版
 
 ## 合规声明
