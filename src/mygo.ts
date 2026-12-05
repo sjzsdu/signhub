@@ -36,6 +36,29 @@ export interface Account {
   updatedAt: string;
 }
 
+/** AppInfo 是给界面与诊断用的应用身份信息。 */
+export interface AppInfo {
+  /**
+   * Version 来自发布 tag：mygo build 会把配置的 version 注入
+   * mygo.packageVersion，App.Version 再回落到它。
+   */
+  version: string;
+  /**
+   * Commit 是 Go 自己在构建时记录的 vcs.revision 前 7 位，
+   * 不依赖任何构建脚本；从源码包构建时为空。
+   */
+  commit: string;
+  /** Dirty 表示构建时工作区有未提交改动。 */
+  dirty: boolean;
+  /** Dev 区分 mygo dev 与打包产物。 */
+  dev: boolean;
+  /**
+   * Label 是拼接好的展示形式，由 Go 侧统一生成，避免前端再实现一遍
+   * 同样的拼接规则而导致两处漂移。
+   */
+  label: string;
+}
+
 /** PlatformInfo describes a platform shown in the "add account" picker. */
 export interface PlatformInfo {
   id: string;
@@ -120,6 +143,12 @@ export const SigninService = {
   runAll: bind<[], SigninRecord[]>("SigninService.RunAll", () => []),
   /** Today returns today's records, newest first. */
   today: bind<[], SigninRecord[]>("SigninService.Today", () => []),
+} as const;
+
+/** MetaService 暴露应用身份信息，供看板头部展示。 */
+export const MetaService = {
+  /** AppInfo returns the running build's version and revision. */
+  appInfo: bind<[], AppInfo>("MetaService.AppInfo", () => []),
 } as const;
 
 // ---- Events ----

@@ -15,13 +15,18 @@ import (
 //go:embed resources/tray.png
 var trayIcon []byte
 
+// appTagline 同时用于窗口标题与托盘提示。
+const appTagline = "多账号积分资产管家"
+
 // quitting 区分「用户关闭窗口」和「应用正在退出」：前者隐藏到托盘，
 // 后者放行窗口关闭。两个回调都在主线程执行，无需加锁。
 var quitting bool
 
 func main() {
 	mygo.App.SetName("SignHub")
-	mygo.App.SetVersion("0.1.0")
+	// 版本不在这里写死：mygo build 会把配置的 version（来自 git tag）注入
+	// mygo.packageVersion，App.Version() 自动回落到它。调用 SetVersion 反而会
+	// 盖掉注入值，让所有产物都报同一个数字。
 	ensureDevIcon()
 
 	store, err := OpenStore()
@@ -31,13 +36,13 @@ func main() {
 
 	accounts := &AccountService{Store: store}
 	signin := &SigninService{Store: store}
-	mygo.Bind(accounts, signin)
+	mygo.Bind(accounts, signin, &MetaService{})
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "SignHub - 多账号积分资产管家",
+			Title:     windowTitle("SignHub", appTagline),
 			URL:       "/",
 			Width:     1120,
 			Height:    760,
@@ -100,7 +105,7 @@ func setUpTray(win *mygo.Window, signin *SigninService) bool {
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:      "main",
 		Icon:    trayIcon,
-		ToolTip: "SignHub - 多账号积分资产管家",
+		ToolTip: windowTitle("SignHub", appTagline),
 		Menu:    menu,
 	})
 	if err != nil {
