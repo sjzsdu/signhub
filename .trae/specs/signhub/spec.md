@@ -59,6 +59,7 @@
 - **FR-19**：按账号累计统计「通过本软件签到成功获得的积分」并在看板与详情中显示；累计值持久化、单调递增，不受历史记录条数上限影响。
 - **FR-20**：支持 CodeBuddy 与千问办公：CodeBuddy 从本机插件登录态导入；千问办公调用 autosign 的 `login` 打开浏览器登录并保存 storage_state。两者的签到结果映射为「当前积分」（CodeBuddy `total_credits`、千问 `daily_credits`），不冒充「本次获得」。
 - **FR-21**：每日定时首轮执行后，对结果为 `INACTIVE / NETWORK / ERROR / PENDING` 的账号每 30 分钟自动重试，直到成功或 23:30；`NO_AUTH / NO_SESSION` 不自动重试，避免无效重复。
+- **FR-22**：程序内展示的版本号以 git tag 为唯一来源，并在窗口标题、托盘提示与看板头部可见；Go 源码与配置中不再存在第二处需要手工同步的版本字面值。开发构建附带 commit 短哈希与 `-dirty` 标记，使运行中的二进制可回溯到具体提交。
 
 ## Non-Functional Requirements
 - **NFR-1（安全）**：所有登录态文件以 0600 权限存储在用户本地数据目录；任何日志/输出不得打印 cookie/token 明文。
@@ -197,11 +198,16 @@
 - **Pass Condition**: 首轮结果为 `INACTIVE` 的账号在 30 分钟后被自动重跑；`NO_AUTH/NO_SESSION` 不重试；23:30 后停止；重试成功后不再重跑
 - **Evidence**: `go test ./...`（`TestRetryableResult` / `TestLatestRecordsByAccount`）+ 观察到 Trae 账号被自动重跑
 
+### AC-17：版本来自 tag 且程序内可见
+- **Type**: `rule`
+- **Pass Condition**: 在 `v0.1.0` tag 上构建，产物命名为 `0.1.0` 且二进制内注入同一版本；`main.go` 不再调用 `SetVersion` 覆盖注入值；无 git 或无 tag 时回落到基线版本而不是空串；头部副标题与窗口标题都出现版本，形如 `v0.1.0 (2e6f2d0)`
+- **Evidence**: `go test ./...`（`TestFormatVersion` / `TestAppInfoNeverEmpty`）+ 对照实验：`mygo build -version 9.9.9-sentinel` 后二进制内 `strings` 命中哨兵、原 describe 值消失
+
 
 ## Open Questions
 - [x] ~~MyGo `CookiesModule` 是否支持按域名过滤读取第三方 httpOnly cookie？~~ **已验证（Task 2）**：支持，`session.Cookies.List(CookieFilter{Domain:"doubao.com"})` 可读到 `sessionid` 且 `HTTPOnly=true`。架构确定：**每账号一个 `mygo.NewSession(name)` 独立会话**，天然隔离 cookie/storage，并可 `Set` 导入 autosign 的 storage_state 完成续期。
 - [x] ~~豆包签到：桥接 autosign Python 脚本还是 Go 原生？~~ **已定**：MVP 用 subprocess 桥接 autosign `.venv`，adapter 契约稳定后再评估原生重写。
 - [x] ~~Trae token 读取在 Linux 是否可行？~~ **已验证**：Linux `~/.config/Trae CN/User/globalStorage/storage.json` 可被 autosign 脚本解密并签到成功。
 - [x] ~~项目名称是否定为 `signhub`？~~ **已定**：仓库 `/home/sjz/Codes/signhub`，应用名 SignHub。
-- [ ] 定时签到时间默认值与是否需要开机自启（托盘常驻）？当前默认 09:00，关闭窗口即退出。
+- [x] ~~定时签到时间默认值与是否需要开机自启（托盘常驻）？~~ **已解决**：默认 09:00；关闭窗口改为隐藏到托盘（Task「add tray icon and menu functionality」），托盘菜单提供「开机自启」开关，开机启动时 `Hidden: WasOpenedAtLogin()` 直接驻留托盘，不再退出进程。
 - [x] ~~豆包当前总余额无公开接口，是否需要通过登录页 DOM 抓取？~~ **已调研（2026-12-03）**：签到活动接口 `alice/ug/campaign/v3/detail` 的 `progress.total_amount` 即页面「累计获得额度」（实测 9900），但**不是剩余可用余额**；真实余额在「设置－订阅与额度管理」，未找到对应接口。用户决定**暂不显示**。MiniMax 仅有 7 天签到面板，无总积分字段，用户决定**先不处理**；Trae 已显示真实总积分。

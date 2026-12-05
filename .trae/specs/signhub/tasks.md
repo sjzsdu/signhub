@@ -363,3 +363,20 @@
 - **Acceptance Criteria Addressed**: AC-16
 - **Test Requirements**:
   - `rule` TR-23.1: 构造 INACTIVE 记录，验证 30 分钟后被自动重跑且 `NO_SESSION` 不重跑。
+
+## Task 24: 版本号以 git tag 为唯一来源并在程序内可见
+- **Status**: `completed`
+- **Priority**: medium
+- **Depends On**: Task 23
+- **Completion Evidence**:
+  - `mygo.config.ts` 用 `git describe --tags --dirty` 推导 version，git 不可用/无 tag 时回落基线值。
+  - `main.go` 删除 `mygo.App.SetVersion("0.1.0")`，否则会把 `mygo build` 注入的 `packageVersion` 盖掉。
+  - 新增 `appinfo.go`：`MetaService.AppInfo` 返回 version/commit/dirty/dev 与 Go 侧统一拼接的 label；commit 取自 Go 的 `vcs.revision`。
+  - 窗口标题、托盘 ToolTip、看板头部副标题三处展示版本。
+  - `release.yml` 去掉改文件的 `sed`，改为断言 `git describe` 等于发布 tag；两个 workflow 的 checkout 加 `fetch-depth: 0`。
+  - `go test ./...`、`tsc --noEmit`、`mygo build` 产物命名与注入均通过。
+- **Acceptance Criteria Addressed**: AC-17
+- **Test Requirements**:
+  - `rule` TR-24.1: 断言版本拼接规则（正式/dirty/无 commit/已带 v 前缀/版本缺失）。
+  - `rule` TR-24.2: 断言 `AppInfo` 永不为空且标题包含版本。
+  - `rule` TR-24.3: 对照实验验证 `-version` 注入替换了 describe 值。
