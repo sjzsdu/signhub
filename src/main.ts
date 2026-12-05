@@ -1,4 +1,4 @@
-import { AccountService, SigninService, events } from "./mygo";
+import { AccountService, MetaService, SigninService, events } from "./mygo";
 import type { Account, PlatformInfo, SigninRecord } from "./mygo";
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -487,12 +487,33 @@ function bindUi(): void {
   events.notify.on((message) => toast(message, 6000));
 }
 
+const TAGLINE = "多账号积分资产管家";
+
+// 版本号的唯一来源是 git tag（见 mygo.config.ts），拼接规则在 Go 侧统一生成，
+// 这里只负责展示。取不到时保留静态副标题——它只是装饰信息，不该影响看板。
+async function renderAppInfo(): Promise<void> {
+  try {
+    const info = await MetaService.appInfo();
+    const el = $<HTMLElement>("#tagline");
+    const parts = [TAGLINE];
+    if (info.label) parts.push(info.label);
+    if (info.dev) parts.push("开发版");
+    el.textContent = parts.join(" · ");
+    el.title = info.version
+      ? `版本 ${info.version}${info.commit ? `，构建自 ${info.commit}` : ""}（来自 git tag）`
+      : "";
+  } catch {
+    /* 保留 HTML 里的静态副标题 */
+  }
+}
+
 async function init(): Promise<void> {
   try {
     platforms = await AccountService.platforms();
     const settings = await AccountService.getSettings();
     $<HTMLInputElement>("#dailyTime").value = settings.dailyTime || "09:00";
     bindUi();
+    void renderAppInfo();
     await load();
   } catch (err) {
     toast("初始化失败：" + errorText(err), 12000);
