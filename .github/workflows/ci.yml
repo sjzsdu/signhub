@@ -15,7 +15,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # 完整历史：让 mygo.config.ts 的 `git describe --tags` 能拿到 tag，
+      # 生产构建冒烟步骤因此也走真实的版本注入路径。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:

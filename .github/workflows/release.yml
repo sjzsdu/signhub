@@ -34,7 +34,11 @@ jobs:
             platform: windows/amd64
             label: windows-amd64
     steps:
+      # 完整历史是必须的：mygo.config.ts 用 `git describe --tags` 推导版本，
+      # 默认的 fetch-depth: 1 浅克隆拿不到 tag，版本会退化成兜底字面值。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -52,13 +56,19 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Set app version from tag
+      # 版本不再靠 sed 改文件：mygo.config.ts 自己从 git tag 推导，
+      # 这里只确认 describe 的结果确实等于触发发布的 tag，不一致就失败，
+      # 避免发出一个版本号与 tag 对不上的产物。
+      - name: Verify version matches the tag
         shell: bash
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          sed -i.bak -E "s/(version: *\")[^\"]+(\")/\1${VER}\2/" mygo.config.ts
-          rm -f mygo.config.ts.bak
-          grep -n 'version:' mygo.config.ts
+          described=$(git describe --tags --dirty)
+          if [ "$described" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::git describe 得到 ${described}，与发布 tag ${GITHUB_REF_NAME} 不一致"
+            echo "请确认 tag 打在当前提交上，否则产物版本号会错。"
+            exit 1
+          fi
+          echo "版本来自 tag：${described}（MyGo 会去掉 v 前缀注入 mygo.packageVersion）"
 
       - name: Build ${{ matrix.platform }}
         shell: bash
