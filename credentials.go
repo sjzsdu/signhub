@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,8 +21,8 @@ import (
 
 const doubaoLoginTimeout = 5 * time.Minute
 
-// stateCookie is one cookie of a Playwright storage_state file, the format
-// autosign's doubao script reads through DOUBAO_STATE_FILE.
+// stateCookie is one cookie of a Playwright storage_state file. Both the
+// Doubao and 千问办公 login flows save this format.
 type stateCookie struct {
 	Name     string  `json:"name"`
 	Value    string  `json:"value"`
@@ -242,9 +241,8 @@ func localTraeStoragePath() (string, error) {
 	return "", errors.New("未找到本机 Trae 登录态，请先在 Trae 客户端登录")
 }
 
-// codebuddyAuthCandidates mirrors autosign's lookup: CODEBUDDY_AUTH_FILE
-// wins, otherwise the IDE/plugin stores the plaintext auth under the
-// platform config directory.
+// codebuddyAuthCandidates looks where the IDE/plugin stores its plaintext
+// auth: CODEBUDDY_AUTH_FILE wins, otherwise the platform config directory.
 func codebuddyAuthCandidates() []string {
 	var out []string
 	if p := os.Getenv("CODEBUDDY_AUTH_FILE"); p != "" {
@@ -305,59 +303,98 @@ func (a *AccountService) importLocalCodeBuddy(acc Account) error {
 
 const qwenworkLoginTimeout = 8 * time.Minute
 
-// startQwenworkLogin launches autosign's Playwright login flow in the
-// background. The browser writes directly to this account's credential file.
+// startQwenworkLogin opens the 千问办公 app in an isolated per-account
+// session and polls its cookies. Once the login cookies can call the
+// user-info API, they are saved as this account's credential.
 func (a *AccountService) startQwenworkLogin(acc Account) (string, error) {
-	script := filepath.Join(autosignDir(), "scripts", "qwenwork_signin.py")
-	if _, err := os.Stat(script); err != nil {
-		return "", errors.New("找不到千问办公登录脚本：" + script)
-	}
+	sess := mygo.NewSession("account-" + acc.ID)
+	_ = sess.Cookies.Clear()
+
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:  fmt.Sprintf("SignHub - 登录千问办公（%s）", acc.Name),
+		URL:    qwenworkAPIBase() + "/app/",
+		Width:  1280,
+		Height: 900,
+		Page:   mygo.PageOptions{Session: sess},
+	})
+	win.Focus()
+
 	credPath := a.Store.CredentialPath(acc)
 	if err := os.MkdirAll(filepath.Dir(credPath), 0o700); err != nil {
+		win.Close()
 		return "", err
 	}
 
-	cmd := exec.Command(pythonBin(), script, "login")
-	cmd.Dir = filepath.Dir(script)
-	cmd.Env = append(os.Environ(), "QWENWORK_STATE_FILE="+credPath)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Start(); err != nil {
-		a.updateConnectResult(acc.ID, "", err)
-		return "", err
+	var once sync.Once
+	finished := make(chan struct{})
+	finish := func(err error, note string) {
+		once.Do(func() {
+			close(finished)
+			if err != nil {
+				a.updateConnectResult(acc.ID, "", err)
+			} else {
+				a.updateConnectResult(acc.ID, note, nil)
+			}
+			win.Close()
+		})
 	}
+	win.OnClosed(func() {
+		select {
+		case <-finished:
+		default:
+			finish(errors.New("登录窗口已关闭，未捕获到千问办公登录态"), "")
+		}
+	})
 
 	go func() {
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		select {
-		case err := <-done:
-			if err == nil && validStorageState(credPath) {
-				a.updateConnectResult(acc.ID, "已保存千问办公登录态", nil)
+		deadline := time.NewTimer(qwenworkLoginTimeout)
+		defer deadline.Stop()
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-finished:
+				return
+			case <-deadline.C:
+				finish(errors.New("等待千问办公登录超时，请重试"), "")
+				return
+			case <-ticker.C:
+				cookies, err := sess.Cookies.List(mygo.CookieFilter{Domain: "qwenwork.cn"})
+				if err != nil || len(cookies) == 0 {
+					continue
+				}
+				if err := qwenworkCheckSession(context.Background(), cookieHeaderFromSession(cookies)); err != nil {
+					continue
+				}
+				state := storageState{Cookies: make([]stateCookie, 0, len(cookies)), Origins: []any{}}
+				for _, c := range cookies {
+					state.Cookies = append(state.Cookies, stateCookie{
+						Name:     c.Name,
+						Value:    c.Value,
+						Domain:   c.Domain,
+						Path:     c.Path,
+						Expires:  expiresUnix(c.Expires),
+						HTTPOnly: c.HTTPOnly,
+						Secure:   c.Secure,
+						SameSite: sameSiteName(c.SameSite),
+					})
+				}
+				data, err := json.MarshalIndent(state, "", "  ")
+				if err == nil {
+					err = writeFile0600(credPath, data)
+				}
+				if err != nil {
+					finish(err, "")
+					return
+				}
+				_ = sess.Cookies.Clear()
+				finish(nil, "已保存千问办公登录态")
 				return
 			}
-			msg := "千问办公登录未完成"
-			if text := strings.TrimSpace(out.String()); text != "" {
-				msg += "：" + truncate(text, 300)
-			}
-			a.updateConnectResult(acc.ID, "", errors.New(msg))
-		case <-time.After(qwenworkLoginTimeout):
-			_ = cmd.Process.Kill()
-			a.updateConnectResult(acc.ID, "", errors.New("等待千问办公登录超时，请重试"))
 		}
 	}()
 
 	return "已打开浏览器，请在窗口中登录千问办公（扫码 / 手机号），登录成功后会自动保存", nil
-}
-
-func validStorageState(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var st storageState
-	return json.Unmarshal(data, &st) == nil && len(st.Cookies) > 0
 }
 
 // importLocalMinimax copies a usable mcode auth file found under
@@ -380,29 +417,12 @@ func (a *AccountService) importLocalMinimax(acc Account) (string, error) {
 	return "", errors.New("未找到可用的 mcode 登录态")
 }
 
-// verifyMinimaxCredential runs the read-only status mode to confirm the
+// verifyMinimaxCredential runs the read-only status check to confirm the
 // imported token can actually authenticate.
 func verifyMinimaxCredential(credPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pythonBin(), filepath.Join(autosignDir(), "scripts", "minimax_signin.py"), "status")
-	cmd.Dir = autosignDir()
-	cmd.Env = append(os.Environ(), "MINIMAX_AUTH_FILE="+credPath)
-	out, err := cmd.Output()
-	if err != nil {
-		return err
-	}
-	line := strings.TrimSpace(string(out))
-	if i := strings.LastIndex(line, "\n"); i >= 0 {
-		line = line[i+1:]
-	}
-	var res struct {
-		Result string `json:"result"`
-		Report string `json:"report"`
-	}
-	if json.Unmarshal([]byte(line), &res) != nil {
-		return errors.New("mcode 登录态校验失败")
-	}
+	res := minimaxStatusCheck(ctx, credPath)
 	switch res.Result {
 	case "NO_SESSION", "NO_AUTH", "ERROR", "NETWORK":
 		msg := res.Report
@@ -704,8 +724,8 @@ func readMinimaxRecords(path string) (map[string]any, error) {
 	return recs, nil
 }
 
-// copyMinimaxAuth writes src in the records format the autosign script
-// reads (MINIMAX_AUTH_FILE).
+// copyMinimaxAuth writes src in the records format the native MiniMax
+// adapter reads, remembering the OAuth region for token refresh.
 func copyMinimaxAuth(src, dst string) error {
 	recs, err := readMinimaxRecords(src)
 	if err != nil {
@@ -723,7 +743,7 @@ func copyMinimaxAuth(src, dst string) error {
 	if !hasToken {
 		return errors.New("登录态里没有 accessToken")
 	}
-	norm := map[string]any{"schemaVersion": 2, "records": recs}
+	norm := map[string]any{"schemaVersion": 2, "region": minimaxRegionFromPath(src), "records": recs}
 	data, err := json.MarshalIndent(norm, "", "  ")
 	if err != nil {
 		return err

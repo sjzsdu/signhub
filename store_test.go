@@ -75,17 +75,6 @@ func TestStoreRecordsAndSettings(t *testing.T) {
 	}
 }
 
-func TestParseAdapterResult(t *testing.T) {
-	out := "some log\n{\"result\":\"ALREADY\",\"report\":\"今日已签\",\"diag\":{\"k\":1}}\n"
-	res, ok := parseAdapterResult(out)
-	if !ok || res.Result != "ALREADY" || res.Report != "今日已签" {
-		t.Fatalf("parsed %+v ok=%v", res, ok)
-	}
-	if _, ok := parseAdapterResult("no json here"); ok {
-		t.Fatal("unexpected parse success")
-	}
-}
-
 func TestStoreEarnedCreditsAccumulate(t *testing.T) {
 	s := newTestStore(t)
 	acc, err := s.Add("a", PlatformDoubao)

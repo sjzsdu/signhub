@@ -70,8 +70,8 @@ type SigninRecord struct {
 	DurationMs  int    `json:"durationMs"`
 }
 
-// AdapterResult is the JSON schema the autosign scripts print on stdout:
-// {result, report, diag, credits}.
+// AdapterResult is the uniform outcome every platform adapter returns:
+// {result, report, diag, credits, earned}.
 type AdapterResult struct {
 	Result  string         `json:"result"`
 	Report  string         `json:"report"`

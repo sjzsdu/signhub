@@ -44,7 +44,7 @@ SignHub 是一个用 [MyGo](https://github.com/egoist/mygo)（纯 Go + 系统 We
 | Trae | 客户端加密 token | 从本机已登录的 Trae 客户端导入 | 真实总积分 |
 | MiniMax | OAuth token | 复用本机 `mcode` 登录态，或发起设备码授权 | 仅 7 天签到面板，不显示 |
 | CodeBuddy | 本机插件登录态 | 从本机 CodeBuddy 插件目录导入 | `total_credits` |
-| 千问办公 | 网页 storage_state | 拉起浏览器登录，成功后自动保存 | `daily_credits` |
+| 千问办公 | 网页 storage_state | 应用内打开登录页，登录成功后自动保存 | `daily_credits` |
 
 ## 架构
 
@@ -62,21 +62,22 @@ Go backend
     profile.go       身份解析与脱敏
     appinfo.go       版本与构建身份（MetaService）
     |
-    |  subprocess · 环境变量注入该账号的凭据路径
+    |  原生 Go adapter（无外部脚本 / 无 Python）
     v
-autosign 仓库   scripts/<platform>_signin.py
-                （已验证的签到逻辑：Playwright / 纯 HTTP）
+adapter_trae.go / adapter_minimax.go / adapter_codebuddy.go
+adapter_qwenwork.go（纯 HTTP）
+adapter_doubao.go（内置隐藏 WebView 执行页面 JS）
 ```
 
-**adapter 契约**：Go 侧用对应平台的环境变量（`DOUBAO_STATE_FILE` / `TRAE_STORAGE_FILE` / `MINIMAX_AUTH_FILE` / `CODEBUDDY_AUTH_FILE` / `QWENWORK_STATE_FILE`）指向该账号的登录态文件，执行 `python3 scripts/<platform>_signin.py auto`，取 stdout 最后一行 JSON：
+**adapter 契约**：每个平台的原生实现都接收该账号的登录态文件路径，返回统一结果：
 
 ```json
 {"result": "CLAIMED", "report": "...", "diag": {"...": "..."}, "credits": 100, "earned": 100}
 ```
 
-新增平台只需要三件事：在 `models.go` 注册平台与登录提示、在 `adapter.go` 的 `specFor` 里加一条脚本映射、在 `credentials.go` 的 `connect` 里加一个捕获分支。核心调度与看板不用改。
+新增平台只需要三件事：在 `models.go` 注册平台与登录提示、在 `adapter.go` 的分发里加一个分支、在 `credentials.go` 的 `connect` 里加一个捕获分支。核心调度与看板不用改。
 
-签到执行目前桥接 [autosign](https://github.com/sjzsdu/autosign) 已验证的 Python 脚本（需要 Playwright 的场景走脚本更省事）。这个边界是刻意留的：adapter 契约稳定后，纯 HTTP 的平台可以逐个用 Go 原生重写而不影响上层。
+签到执行全部是原生 Go：Trae / MiniMax / CodeBuddy / 千问办公直接走 HTTP（Trae 的加密 token 解密、MiniMax 的请求签名也都在 Go 里实现）；豆包需要页面 JavaScript 生成 `a_bogus`，由 MyGo 隐藏 WebView 加载签到页后执行 DOM 检测与点击，同样不依赖外部浏览器或脚本。
 
 ## 目录结构
 
@@ -86,13 +87,18 @@ models.go          平台注册表与 Account / SigninRecord 数据模型
 services.go        AccountService 与 SigninService（暴露给前端的 IPC 方法）
 appinfo.go         MetaService 与版本身份：tag → 注入 → 界面
 credentials.go     五种登录态的捕获、导入与校验
-adapter.go         autosign 脚本桥接层与结果解析
+adapter.go         平台分发与 adapter 结果类型
+adapter_trae.go    Trae：token 解密 + 签到 HTTP 接口
+adapter_minimax.go MiniMax：OAuth 续期 + 请求签名 + 签到
+adapter_codebuddy.go CodeBuddy：签到 HTTP 接口
+adapter_qwenwork.go 千问办公：登录态校验与积分查询
+adapter_doubao.go  豆包：隐藏 WebView 驱动页面签到
+adapter_http.go    adapter 共用 HTTP 工具
 profile.go         账号身份解析与手机号 / 邮箱脱敏
 scheduler.go       每日定时 + 失败自动重试
 store.go           JSON 持久化，凭据按账号目录 0600 落盘
 src/               前端（看板渲染、弹窗向导、详情面板）
-scripts/           只读身份探针（MiniMax / 千问办公）
-.trae/specs/       完整 PRD 与 23 个任务的验收记录
+.trae/specs/       完整 PRD 与任务的验收记录
 .agents/skills/    MyGo 开发与原生模块维护的 agent 技能文档
 ```
 
@@ -103,7 +109,6 @@ scripts/           只读身份探针（MiniMax / 千问办公）
 - Go（版本以 `go.mod` 的 `go` 指令为准）
 - Bun（或 Node）用于前端构建
 - [MyGo](https://github.com/egoist/mygo) CLI —— 由 `package.json` 的 `mygo-cli` 依赖提供，无需单独安装
-- **autosign 仓库**及其 `.venv` —— 签到脚本在那边，SignHub 只负责调度与展示
 
 ### 首次运行
 
@@ -112,14 +117,9 @@ git clone https://github.com/sjzsdu/signhub.git
 cd signhub
 bun install
 
-# 指向你自己的 autosign 仓库（默认找 ~/Codes/autosign）
-export SIGNHUB_AUTOSIGN_DIR="$HOME/Codes/autosign"
-
 bun run generate   # 由 Go 方法生成 src/mygo.ts 客户端绑定
 bun run dev        # 开发模式：Vite + 热更新 + 系统 WebView
 ```
-
-如果不想设环境变量，把 autosign 放在 `~/Codes/autosign` 即可命中默认值。找不到脚本时，看板的错误提示会直接把当前查找目录和该环境变量名告诉你。
 
 ### 其他命令
 
@@ -175,7 +175,6 @@ SIGNHUB_IT=1 go test ./... -run 'TestAdaptersIntegration|TestRunAllIsolation' -v
 
 - 多平台同账号的矩阵视图（当前 MVP 一个账号绑定一个平台）
 - 积分趋势图与月度资产报表
-- 纯 HTTP 平台的 Go 原生 adapter，去掉 Python 依赖
 - 自动更新的发布通道（MyGo 的 updates 能力尚未启用）
 - 可订阅的 adapter 规则，平台变更后不用等发版
 

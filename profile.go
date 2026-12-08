@@ -2,12 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,53 +17,78 @@ type userProfile struct {
 }
 
 // resolveMinimaxProfile asks the MiniMax user-info API for the account's
-// nickname and contact info. Only presentation data is returned; tokens
-// never leave the helper script.
+// nickname and contact info. Only presentation data is returned.
 func resolveMinimaxProfile(credentialPath string) (userProfile, error) {
 	if st, err := os.Stat(credentialPath); err != nil || st.IsDir() {
 		return userProfile{}, errors.New("登录态文件不存在")
 	}
-	script := filepath.Join("scripts", "minimax_profile.py")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pythonBin(), script)
-	cmd.Env = append(os.Environ(),
-		"MINIMAX_AUTH_FILE="+credentialPath,
-		"SIGNHUB_AUTOSIGN_DIR="+autosignDir(),
-	)
-	return runProfileScript(cmd)
+
+	auth, code, report := loadMinimaxAuth(ctx, credentialPath)
+	if code != "" {
+		return userProfile{}, errors.New(report)
+	}
+	status, body, err := minimaxCall(ctx, auth, minimaxUserInfoPath, nil, "0", "mcode", false)
+	if err != nil {
+		return userProfile{}, errors.New("读取账号信息失败：" + err.Error())
+	}
+	if status != 200 {
+		return userProfile{}, errors.New("账号信息接口异常")
+	}
+	info := asMap(asMap(body["data"])["userInfo"])
+	return userProfile{
+		Name:   asString(info["name"]),
+		Phone:  asString(info["phone"]),
+		Email:  asString(info["email"]),
+		UserID: asString(info["userID"]),
+	}, nil
 }
 
-// resolveQwenworkProfile reads 千问办公's /auth/me via a read-only helper.
+// resolveQwenworkProfile reads 千问办公's /auth/me directly.
 func resolveQwenworkProfile(credentialPath string) (userProfile, error) {
 	if st, err := os.Stat(credentialPath); err != nil || st.IsDir() {
 		return userProfile{}, errors.New("登录态文件不存在")
 	}
-	script := filepath.Join("scripts", "qwenwork_profile.py")
+	cookieHeader, _, err := qwenworkCookieHeader(credentialPath)
+	if err != nil {
+		return userProfile{}, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pythonBin(), script)
-	cmd.Env = append(os.Environ(), "QWENWORK_STATE_FILE="+credentialPath)
-	return runProfileScript(cmd)
-}
 
-func runProfileScript(cmd *exec.Cmd) (userProfile, error) {
-	out, err := cmd.Output()
+	resp, err := qwenworkGet(ctx, qwenworkMePath, cookieHeader)
 	if err != nil {
-		return userProfile{}, fmt.Errorf("读取账号信息失败：%w", err)
+		return userProfile{}, errors.New("读取账号信息失败：" + err.Error())
 	}
-	var p userProfile
-	line := strings.TrimSpace(string(out))
-	if idx := strings.LastIndex(line, "\n"); idx >= 0 {
-		line = line[idx+1:]
+	if qwenworkUnauthenticated(resp) {
+		return userProfile{}, errors.New("登录态已失效")
 	}
-	if err := json.Unmarshal([]byte(line), &p); err != nil {
-		return userProfile{}, errors.New("账号信息返回格式异常")
+	if resp.Status != 200 || !qwenworkEnvelopeOK(resp.Body) {
+		return userProfile{}, errors.New("用户信息接口返回异常")
 	}
-	if p.Error != "" {
-		return userProfile{}, errors.New(p.Error)
+	data := asMap(resp.Body["data"])
+	for _, key := range []string{"user", "userInfo"} {
+		if nested := asMap(data[key]); nested != nil {
+			merged := make(map[string]any, len(data)+len(nested))
+			for k, v := range data {
+				merged[k] = v
+			}
+			for k, v := range nested {
+				merged[k] = v
+			}
+			data = merged
+		}
 	}
-	return p, nil
+	name := firstNonEmpty(asString(data["name"]), asString(data["nickname"]), asString(data["nickName"]),
+		asString(data["displayName"]), asString(data["username"]))
+	phone := firstNonEmpty(asString(data["phone"]), asString(data["mobile"]), asString(data["phoneNumber"]))
+	return userProfile{
+		Name:   name,
+		Phone:  phone,
+		Email:  asString(data["email"]),
+		UserID: firstNonEmpty(asString(data["id"]), asString(data["userId"]), asString(data["uid"])),
+	}, nil
 }
 
 // refreshProfile fills DisplayName/Identifier from the platform credential
