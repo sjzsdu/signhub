@@ -11,6 +11,25 @@ let selected: string | null = null;
 let runningAll = false;
 let busyIds = new Set<string>();
 let modalPlatform: string | null = null;
+let currentDay = localDay();
+
+function localDay(): string {
+  const d = new Date();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+// The dashboard only keeps today's records. When the app stays open across
+// midnight those records belong to yesterday, so clear them as soon as the
+// local date changes instead of showing "已签" until the next run.
+function checkDayRollover(): void {
+  const today = localDay();
+  if (today === currentDay) return;
+  currentDay = today;
+  toast("新的一天，已更新今日签到状态");
+  void load();
+}
 
 const RESULT_LABELS: Record<string, string> = {
   CLAIMED: "签到成功",
@@ -39,7 +58,7 @@ interface Status {
 }
 
 function statusOf(rec: SigninRecord | undefined): Status {
-  if (!rec) return { kind: "idle", label: "待签" };
+  if (!rec) return { kind: "idle", label: "待签到" };
   const r = rec.result.toUpperCase();
   if (r === "OK" || r === "CLAIMED" || r === "ALREADY") return { kind: "ok", label: "已签" };
   if (r === "PENDING" || r === "INACTIVE") return { kind: "pending", label: "未开放·自动重试" };
@@ -99,6 +118,7 @@ function toast(message: string, ms = 4500): void {
 }
 
 async function load(): Promise<void> {
+  currentDay = localDay();
   accounts = await AccountService.list();
   const today = await SigninService.today();
   history = await SigninService.history(30);
@@ -515,6 +535,11 @@ async function init(): Promise<void> {
     bindUi();
     void renderAppInfo();
     await load();
+    window.setInterval(checkDayRollover, 30_000);
+    window.addEventListener("focus", checkDayRollover);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) checkDayRollover();
+    });
   } catch (err) {
     toast("初始化失败：" + errorText(err), 12000);
   }

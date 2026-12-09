@@ -43,6 +43,12 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 	defer cancel()
 
+	// SignHub-owned OAuth credentials are independent of the desktop client,
+	// so they survive the client switching between accounts.
+	if auth, err := loadTraeAuth(credentialPath); err == nil {
+		return runTraeOAuth(ctx, credentialPath, auth)
+	}
+
 	storage, err := readTraeStorage(credentialPath)
 	if err != nil {
 		return AdapterResult{Result: "NO_AUTH", Report: err.Error()}
@@ -102,6 +108,28 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 		}
 	}
 
+	deviceID := traeDeviceID(storage)
+	if deviceID == "" {
+		return AdapterResult{
+			Result: "NO_AUTH",
+			Report: "未取到 x-device-id（登录态里没有 icube-dc 记录），请先登录 Trae 客户端",
+		}
+	}
+	diag := map[string]any{
+		"auth_mode":     "legacy",
+		"app_version":   appVersion,
+		"package_type":  packageType,
+		"req_source":    reqSource,
+		"os_name":       traeOSName(),
+		"device_model":  traeDeviceModel(),
+		"device_id_set": true,
+	}
+	return traeSignin(ctx, host, token, deviceID, region, appVersion, packageType, reqSource, diag)
+}
+
+// traeSignin performs the status/claim calls with the given token. It is
+// shared by legacy storage blobs and SignHub-owned OAuth credentials.
+func traeSignin(ctx context.Context, host, token, deviceID, region, appVersion, packageType string, reqSource int, diag map[string]any) AdapterResult {
 	headers := map[string]string{
 		"Content-Type":           "application/json",
 		"Authorization":          "Cloud-IDE-JWT " + token,
@@ -110,26 +138,10 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 		"x-os-version":           traeOSVersion(),
 		"x-app-version":          appVersion,
 		"x-rust-request-timeout": "30000",
+		"x-device-id":            deviceID,
 	}
 	if region != "" {
 		headers["X-User-Region"] = region
-	}
-	deviceID := traeDeviceID(storage)
-	if deviceID == "" {
-		return AdapterResult{
-			Result: "NO_AUTH",
-			Report: "未取到 x-device-id（登录态里没有 icube-dc 记录），请先登录 Trae 客户端",
-		}
-	}
-	headers["x-device-id"] = deviceID
-
-	diag := map[string]any{
-		"app_version":   appVersion,
-		"package_type":  packageType,
-		"req_source":    reqSource,
-		"os_name":       traeOSName(),
-		"device_model":  traeDeviceModel(),
-		"device_id_set": true,
 	}
 	body, _ := json.Marshal(map[string]any{"req_source": reqSource})
 
@@ -138,7 +150,7 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 		return AdapterResult{Result: "NETWORK", Report: "网络不可达，签到跳过（" + err.Error() + "）", Diag: diag}
 	}
 	if status == 401 || status == 403 {
-		return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态已失效（HTTP %d），请重新登录 Trae 客户端", status), Diag: diag}
+		return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态已失效（HTTP %d），请重新登录 Trae", status), Diag: diag}
 	}
 	if status != 200 || sbody == nil {
 		return AdapterResult{Result: "ERROR", Report: fmt.Sprintf("状态接口异常（HTTP %d）", status), Diag: diag}
@@ -148,7 +160,7 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 	if hasCode && statusCode != 0 {
 		if statusCode == 401 || statusCode == 403 || statusCode == 4014 || statusCode == 1001 ||
 			strings.Contains(strings.ToLower(message), "not able to authenticate") {
-			return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态无法鉴权（code %d），请重新登录 Trae 客户端", statusCode), Diag: diag}
+			return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态无法鉴权（code %d），请重新登录 Trae", statusCode), Diag: diag}
 		}
 		return AdapterResult{Result: "ERROR", Report: fmt.Sprintf("状态接口返回错误（code %d）：%s", statusCode, truncate(message, 160)), Diag: diag}
 	}
@@ -191,7 +203,7 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 		break
 	}
 	if ccode == 401 || ccode == 403 {
-		return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态已失效（HTTP %d），请重新登录 Trae 客户端", ccode), Diag: diag}
+		return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态已失效（HTTP %d），请重新登录 Trae", ccode), Diag: diag}
 	}
 	code, _ := asInt(cbody["code"])
 	if ccode == 200 && cbody != nil && code == 0 {
@@ -234,6 +246,37 @@ func runTraeAdapter(parent context.Context, credentialPath string) AdapterResult
 		}
 	}
 	return AdapterResult{Result: "ERROR", Report: fmt.Sprintf("领取失败：%s（HTTP %d）", msg, ccode), Diag: diag}
+}
+
+// runTraeOAuth refreshes the SignHub-owned token, then signs in. Refreshing
+// on every run also rotates the refresh token so the session stays alive.
+func runTraeOAuth(ctx context.Context, credentialPath string, auth *traeOAuthCred) AdapterResult {
+	diag := map[string]any{
+		"auth_mode":    "oauth",
+		"app_version":  auth.AppVersion,
+		"package_type": auth.PackageType,
+		"host":         auth.Host,
+		"user":         firstNonEmpty(auth.UserName, auth.Mobile, auth.Email),
+	}
+	if err := refreshTraeAuth(ctx, traeAuthPath(credentialPath), auth); err != nil {
+		if errors.Is(err, errTraeRefreshInvalid) {
+			return AdapterResult{Result: "NO_SESSION", Report: "Trae 独立登录态已失效，请在 SignHub 中重新登录该账号", Diag: diag}
+		}
+		return AdapterResult{Result: "NETWORK", Report: "刷新 Trae 登录态失败：" + err.Error(), Diag: diag}
+	}
+	reqSource := 1
+	if strings.HasPrefix(strings.ToUpper(auth.PackageType), "SOLO") {
+		reqSource = 2
+	}
+	region := auth.Region
+	if region == "" {
+		region = "CN"
+	}
+	host := auth.Host
+	if host == "" {
+		host = traeAPIHost
+	}
+	return traeSignin(ctx, host, auth.Token, auth.DeviceID, region, auth.AppVersion, auth.PackageType, reqSource, diag)
 }
 
 func readTraeStorage(path string) (map[string]any, error) {

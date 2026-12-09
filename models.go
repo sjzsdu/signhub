@@ -20,7 +20,7 @@ type PlatformInfo struct {
 // Platforms is the list offered by the frontend.
 var Platforms = []PlatformInfo{
 	{ID: PlatformDoubao, Name: "豆包", LoginHint: "打开豆包网页，扫码登录后自动捕获登录态"},
-	{ID: PlatformTrae, Name: "Trae", LoginHint: "从本机已登录的 Trae 客户端导入登录态"},
+	{ID: PlatformTrae, Name: "Trae", LoginHint: "在 SignHub 中打开 Trae 登录页，每个账号独立登录"},
 	{ID: PlatformMinimax, Name: "MiniMax", LoginHint: "复用本机 mcode 登录态，或启动设备码授权"},
 	{ID: PlatformCodeBuddy, Name: "CodeBuddy", LoginHint: "从本机 CodeBuddy 插件导入登录态"},
 	{ID: PlatformQwenwork, Name: "千问办公", LoginHint: "打开浏览器登录千问办公，登录成功后自动保存登录态"},

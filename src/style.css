@@ -178,12 +178,18 @@ button.small {
 }
 
 .toast {
-  margin-top: 0.8rem;
+  position: fixed;
+  right: 1.4rem;
+  bottom: 1.4rem;
+  z-index: 20;
+  max-width: min(420px, calc(100vw - 2.8rem));
+  margin: 0;
   padding: 0.65rem 0.9rem;
   border-radius: 10px;
   background: var(--idle-bg);
   color: var(--idle-fg);
   border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   font-size: 0.88rem;
 }
 

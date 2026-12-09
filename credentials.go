@@ -48,10 +48,7 @@ func (a *AccountService) connect(acc Account) (string, error) {
 		a.connectDoubao(acc)
 		return "已打开豆包登录窗口，请在窗口中扫码登录，登录成功后会自动捕获登录态", nil
 	case PlatformTrae:
-		if err := a.importLocalTrae(acc); err != nil {
-			return "", err
-		}
-		return "已导入本机 Trae 客户端的登录态", nil
+		return a.startTraeLogin(acc)
 	case PlatformMinimax:
 		msg, err := a.importLocalMinimax(acc)
 		if err == nil {
@@ -189,32 +186,6 @@ func sameSiteName(s mygo.CookieSameSite) string {
 		return "Lax"
 	}
 	return "Lax"
-}
-
-// importLocalTrae copies the local Trae client storage (which holds the
-// encrypted iCube auth blob) into the account directory.
-func (a *AccountService) importLocalTrae(acc Account) error {
-	src, err := localTraeStoragePath()
-	if err != nil {
-		a.updateConnectResult(acc.ID, "", err)
-		return err
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		a.updateConnectResult(acc.ID, "", err)
-		return err
-	}
-	if !json.Valid(data) {
-		err := errors.New("本机 Trae 登录态文件不是有效 JSON")
-		a.updateConnectResult(acc.ID, "", err)
-		return err
-	}
-	if err := writeFile0600(a.Store.CredentialPath(acc), data); err != nil {
-		a.updateConnectResult(acc.ID, "", err)
-		return err
-	}
-	a.updateConnectResult(acc.ID, "已导入本机 Trae 登录态", nil)
-	return nil
 }
 
 func localTraeStoragePath() (string, error) {
