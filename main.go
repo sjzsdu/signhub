@@ -85,7 +85,9 @@ func setUpTray(win *mygo.Window, signin *SigninService) bool {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "打开主界面", Click: func(*mygo.MenuItem, *mygo.Window) { showMainWindow(win) }},
 		{Label: "立即签到", Click: func(*mygo.MenuItem, *mygo.Window) {
-			go notifyTrayResult(signin.RunAll())
+			// go f(g()) 会先在当前（主）线程求值 g()。RunAll 里的 WebView
+			// 适配器要回到主线程建窗口，主线程被占住就会死锁。
+			go func() { notifyTrayResult(signin.RunAll()) }()
 		}},
 		mygo.Separator(),
 		{

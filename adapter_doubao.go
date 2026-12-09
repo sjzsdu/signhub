@@ -18,6 +18,8 @@ const (
 	doubaoChromium    = "147"
 	doubaoSettleDelay = 6 * time.Second
 	doubaoTimeout     = 3 * time.Minute
+	doubaoPollTimeout = 75 * time.Second
+	doubaoPollEvery   = 3 * time.Second
 )
 
 func doubaoCheckinURLFromEnv() string {
@@ -109,24 +111,27 @@ func runDoubaoAdapter(parent context.Context, acc Account, credentialPath string
 
 	var result map[string]any
 	var evalErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	// 签到卡片由异步活动接口填充，骨架阶段只剩「奖品」等占位文本，
+	// 此时除了 missing 也可能是 nocard/nobutton。这些状态都不会点击，
+	// 统一在限定时间内轮询，等数据就绪后再判定，避免把慢加载当成改版。
+	pollDeadline := time.Now().Add(doubaoPollTimeout)
+	for {
 		raw, err := page.EvalContext(ctx, doubaoCheckinScript)
 		if err != nil {
 			evalErr = err
 		} else {
 			evalErr = nil
 			result, _ = raw.(map[string]any)
-			// The sign-in module is rendered by an async campaign request;
-			// give it more time when the card has not appeared yet.
-			if asString(result["state"]) != "missing" {
+			if !doubaoStatePending(asString(result["state"])) {
 				break
 			}
 		}
-		if attempt < 2 {
-			select {
-			case <-time.After(5 * time.Second):
-			case <-ctx.Done():
-			}
+		if time.Now().After(pollDeadline) {
+			break
+		}
+		select {
+		case <-time.After(doubaoPollEvery):
+		case <-ctx.Done():
 		}
 	}
 	if evalErr != nil {
@@ -184,29 +189,31 @@ const deepAll = (selector) => {
   visit(document);
   return found;
 };
+const visible = (el) => {
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+};
 const bodyOf = () => document.body ? document.body.innerText : '';
 const cardOf = () => {
   const list = deepAll('[data-reward-code="daily_signin"]');
   return list.length ? (list[0].innerText || list[0].textContent || '') : null;
 };
-const snap = () => ({url: location.href, body: bodyOf().slice(0, 4000), card: cardOf()});
+// 已签到时按钮会消失，只在卡片右侧留下一个 rewarded 勾选图标。
+const rewarded = () => deepAll('[data-reward-code="daily_signin"] [class*="rewarded"]').some(visible);
+const snap = () => ({url: location.href, body: bodyOf().slice(0, 4000), card: cardOf(), rewarded: rewarded()});
 let info = snap();
 if (!info.card && !info.body.includes('立即签到') && !info.body.includes('每日签到') && !info.body.includes('已签到')) {
   return Object.assign(info, {state: 'missing'});
 }
 const scope = info.card || info.body;
 const pending = scope.includes('立即签到');
-if (!pending && (scope.includes('已签到') || info.body.includes('已签到'))) {
+if (!pending && (info.rewarded || scope.includes('已签到') || info.body.includes('已签到'))) {
   return Object.assign(info, {state: 'already'});
 }
 if (!pending) {
   return Object.assign(info, {state: 'nocard'});
 }
-const visible = (el) => {
-  const rect = el.getBoundingClientRect();
-  const style = getComputedStyle(el);
-  return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-};
 const buttons = deepAll('button').filter(b => ((b.innerText || b.textContent || '').includes('立即签到')) && visible(b));
 if (!buttons.length) {
   return Object.assign(info, {state: 'nobutton'});
@@ -215,7 +222,7 @@ buttons[0].click();
 await wait(6000);
 const after = snap();
 const scope2 = after.card || after.body;
-if (after.body.includes('签到成功') || after.body.includes('领取成功') || scope2.includes('已签到') || after.body.includes('已签到')) {
+if (after.body.includes('签到成功') || after.body.includes('领取成功') || after.rewarded || scope2.includes('已签到') || after.body.includes('已签到')) {
   return Object.assign(after, {state: 'claimed'});
 }
 return Object.assign(after, {state: 'no_feedback'});`
@@ -239,6 +246,16 @@ func doubaoAmount(text string) int {
 		}
 	}
 	return 0
+}
+
+// doubaoStatePending 表示页面尚未就绪（骨架或活动数据未返回）。
+// 这些状态下脚本不会点击，因此可以安全重试。
+func doubaoStatePending(state string) bool {
+	switch state {
+	case "missing", "nocard", "nobutton":
+		return true
+	}
+	return false
 }
 
 func stateCookieToMygo(c stateCookie) mygo.Cookie {

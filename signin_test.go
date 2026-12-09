@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+// TestDoubaoStatePending 骨架/未就绪状态必须重试，其余状态立即定稿。
+func TestDoubaoStatePending(t *testing.T) {
+	for _, state := range []string{"missing", "nocard", "nobutton"} {
+		if !doubaoStatePending(state) {
+			t.Errorf("state %q should be retried", state)
+		}
+	}
+	for _, state := range []string{"already", "claimed", "no_feedback", ""} {
+		if doubaoStatePending(state) {
+			t.Errorf("state %q should not be retried", state)
+		}
+	}
+}
+
 // TestRunAllIsolation mirrors the dashboard's "run all" against real
 // credentials plus one broken account, and checks records are produced for
 // every platform while the failure does not stop the others.
