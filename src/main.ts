@@ -11,6 +11,7 @@ let selected: string | null = null;
 let runningAll = false;
 let busyIds = new Set<string>();
 let modalPlatform: string | null = null;
+let minimaxLoginSource: "auto" | "file" = "auto";
 let currentDay = localDay();
 
 function localDay(): string {
@@ -149,6 +150,7 @@ function render(): void {
       const status = statusOf(rec);
       const login = loginOf(acc);
       const busy = busyIds.has(acc.id) || runningAll;
+      const signed = status.kind === "ok";
       const note = status.kind === "error" || login.kind === "error" ? (rec?.report || acc.lastError) : "";
       return `
         <tr data-id="${escapeHtml(acc.id)}" class="${acc.id === selected ? "selected" : ""}">
@@ -167,7 +169,7 @@ function render(): void {
           <td>${acc.earnedCredits > 0 ? String(acc.earnedCredits) : "0"}</td>
           <td class="right">
             <div class="actions">
-              <button class="small" data-action="signin" ${busy ? "disabled" : ""}>${busy ? "签到中…" : "签到"}</button>
+              <button class="small" data-action="signin" ${busy || signed ? "disabled" : ""}>${busy ? "签到中…" : signed ? "已签到" : "签到"}</button>
               <button class="small" data-action="renew">${acc.connected ? "续期" : "连接"}</button>
             </div>
           </td>
@@ -215,7 +217,7 @@ function renderDetail(): void {
         } · 别名 ${escapeHtml(acc.name)}</p>
       </div>
       <div class="actions">
-        <button class="small" data-action="signin" data-id="${escapeHtml(acc.id)}">立即签到</button>
+        <button class="small" data-action="signin" data-id="${escapeHtml(acc.id)}" ${status.kind === "ok" ? "disabled" : ""}>${status.kind === "ok" ? "今日已签到" : "立即签到"}</button>
         <button class="small" data-action="renew" data-id="${escapeHtml(acc.id)}">${
           acc.connected ? "去续期 / 重新连接" : "连接账号"
         }</button>
@@ -257,7 +259,7 @@ function closeDetail(): void {
 
 async function signin(id: string): Promise<void> {
   const acc = accounts.find((a) => a.id === id);
-  if (!acc || busyIds.has(id)) return;
+  if (!acc || busyIds.has(id) || statusOf(todayByAccount.get(id)).kind === "ok") return;
   busyIds.add(id);
   render();
   try {
@@ -369,10 +371,12 @@ function handleAction(action: string, id: string): void {
 
 function openModal(): void {
   modalPlatform = null;
+  minimaxLoginSource = "auto";
   $<HTMLInputElement>("#accName").value = "";
-  $("#platformHint").textContent = "选择平台后查看登录方式";
+  $<HTMLInputElement>('input[name="minimaxLoginSource"][value="auto"]').checked = true;
   $("#confirmAdd").setAttribute("disabled", "disabled");
   renderPlatformCards();
+  updateAddForm();
   $("#addModal").hidden = false;
 }
 
@@ -392,11 +396,24 @@ function renderPlatformCards(): void {
     .join("");
 }
 
+function updateAddForm(): void {
+  const isMinimax = modalPlatform === "minimax";
+  $("#minimaxLoginSource").hidden = !isMinimax;
+  const info = platforms.find((p) => p.id === modalPlatform);
+  let hint = info?.loginHint ?? "选择平台后查看登录方式";
+  if (isMinimax) {
+    hint = minimaxLoginSource === "file"
+      ? "添加后选择已有 MiniMax JSON 登录态文件，不会自动读取本机当前账号。"
+      : "优先读取本机 MiniMax 登录态；未找到时会打开新账号登录流程。";
+  }
+  $("#platformHint").textContent = hint;
+  $("#confirmAdd").textContent = isMinimax && minimaxLoginSource === "file" ? "添加并导入" : "添加并连接";
+}
+
 function pickPlatform(id: string): void {
   modalPlatform = id;
   renderPlatformCards();
-  const info = platforms.find((p) => p.id === id);
-  $("#platformHint").textContent = info?.loginHint ?? "";
+  updateAddForm();
   $("#confirmAdd").removeAttribute("disabled");
 }
 
@@ -407,23 +424,27 @@ function defaultAlias(platform: string): string {
 
 async function confirmAdd(): Promise<void> {
   if (!modalPlatform) return;
+  const platform = modalPlatform;
+  const useCredentialFile = platform === "minimax" && minimaxLoginSource === "file";
   const input = $<HTMLInputElement>("#accName");
-  const alias = input.value.trim() || defaultAlias(modalPlatform);
+  const alias = input.value.trim() || defaultAlias(platform);
   const button = $<HTMLButtonElement>("#confirmAdd");
   button.disabled = true;
-  button.textContent = "正在连接…";
+  button.textContent = useCredentialFile ? "正在导入…" : "正在连接…";
   try {
-    const acc = await AccountService.create(alias, modalPlatform);
+    const acc = await AccountService.create(alias, platform);
     closeModal();
     await load();
-    const msg = await AccountService.connect(acc.id);
+    const msg = useCredentialFile
+      ? await AccountService.importCredential(acc.id)
+      : await AccountService.connect(acc.id);
     toast(msg, 9000);
     await load();
   } catch (err) {
     toast(errorText(err), 8000);
     button.disabled = false;
   } finally {
-    button.textContent = "添加并连接";
+    button.textContent = useCredentialFile ? "添加并导入" : "添加并连接";
   }
 }
 
@@ -437,6 +458,12 @@ function bindUi(): void {
     if (card?.dataset.platform) pickPlatform(card.dataset.platform);
   });
   $("#confirmAdd").addEventListener("click", () => void confirmAdd());
+  $("#minimaxLoginSource").addEventListener("change", (event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.name !== "minimaxLoginSource" || !input.checked) return;
+    minimaxLoginSource = input.value === "file" ? "file" : "auto";
+    updateAddForm();
+  });
   $("#addModal").addEventListener("click", (event) => {
     if (event.target === $("#addModal")) closeModal();
   });

@@ -564,6 +564,59 @@ pre.diag {
   width: 100%;
 }
 
+.login-source {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.9rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.login-source[hidden] {
+  display: none;
+}
+
+.login-source-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.6rem;
+}
+
+.login-source-options label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.login-source-options label:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.login-source-options input {
+  width: auto;
+  margin: 0.2rem 0 0;
+  padding: 0;
+}
+
+.login-source-options b,
+.login-source-options small {
+  display: block;
+}
+
+.login-source-options b {
+  margin-bottom: 0.25rem;
+  color: var(--fg);
+}
+
+.login-source-options small {
+  line-height: 1.45;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

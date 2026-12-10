@@ -134,6 +134,80 @@ func TestTraeAuthSaveLoad(t *testing.T) {
 	}
 }
 
+func TestNewTraeDeviceDoesNotReuseDesktopIdentity(t *testing.T) {
+	dir := t.TempDir()
+	credPath := filepath.Join(dir, "account-a", "trae.storage.json")
+	storage := []byte(`{"telemetry.devDeviceId":"desktop-device","telemetry.machineId":"desktop-machine"}`)
+	if err := os.MkdirAll(filepath.Dir(credPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credPath, storage, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newTraeDevice(credPath)
+	b := newTraeDevice(filepath.Join(dir, "account-b", "trae.storage.json"))
+	if a.ID == "" || a.MachineID == "" {
+		t.Fatal("new OAuth device identity is incomplete")
+	}
+	if a.ID == "desktop-device" || a.MachineID == "desktop-machine" {
+		t.Fatalf("OAuth reused the desktop identity: %+v", a)
+	}
+	if a.ID == b.ID || a.MachineID == b.MachineID {
+		t.Fatal("different SignHub accounts received the same device identity")
+	}
+}
+
+func TestNewTraeDeviceKeepsSavedIdentity(t *testing.T) {
+	credPath := filepath.Join(t.TempDir(), "account", "trae.storage.json")
+	auth := &traeOAuthCred{
+		Token: "token", RefreshToken: "refresh", Host: traeAPIHost,
+		DeviceID: "saved-device", MachineID: "saved-machine",
+	}
+	if err := saveTraeAuth(traeAuthPath(credPath), auth); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		device := newTraeDevice(credPath)
+		if device.ID != auth.DeviceID || device.MachineID != auth.MachineID {
+			t.Fatalf("saved device identity changed: %+v", device)
+		}
+	}
+}
+
+func TestNewTraeDeviceMigratesDesktopIdentity(t *testing.T) {
+	dir := t.TempDir()
+	desktopPath := filepath.Join(dir, "desktop-storage.json")
+	desktop := []byte(`{"telemetry.devDeviceId":"desktop-device","telemetry.machineId":"desktop-machine"}`)
+	if err := os.WriteFile(desktopPath, desktop, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TRAE_STORAGE_FILE", desktopPath)
+
+	credPath := filepath.Join(dir, "account", "trae.storage.json")
+	auth := &traeOAuthCred{
+		Token: "token", RefreshToken: "refresh", Host: traeAPIHost,
+		DeviceID: "desktop-device", MachineID: "desktop-machine",
+	}
+	if err := saveTraeAuth(traeAuthPath(credPath), auth); err != nil {
+		t.Fatal(err)
+	}
+	migrated := newTraeDevice(credPath)
+	if migrated.ID == auth.DeviceID || migrated.MachineID == auth.MachineID {
+		t.Fatalf("legacy desktop identity was not migrated: %+v", migrated)
+	}
+
+	// A successful login saves the replacement, which later logins must reuse.
+	auth.DeviceID, auth.MachineID = migrated.ID, migrated.MachineID
+	if err := saveTraeAuth(traeAuthPath(credPath), auth); err != nil {
+		t.Fatal(err)
+	}
+	again := newTraeDevice(credPath)
+	if again.ID != migrated.ID || again.MachineID != migrated.MachineID {
+		t.Fatalf("migrated identity was not stable: first=%+v second=%+v", migrated, again)
+	}
+}
+
 func TestTraeDeviceInfo(t *testing.T) {
 	d := traeDevice{
 		ID:          "dev",

@@ -84,6 +84,19 @@
           <span>账号别名（不填则连接后自动获取）</span>
           <input id="accName" placeholder="例如：主号 / 小号 b" autocomplete="off" />
         </label>
+        <div id="minimaxLoginSource" class="login-source" hidden>
+          <span>登录信息来源</span>
+          <div class="login-source-options">
+            <label>
+              <input type="radio" name="minimaxLoginSource" value="auto" checked />
+              <span><b>自动获取本机登录态</b><small>读取 MiniMax 客户端，未找到时再登录</small></span>
+            </label>
+            <label>
+              <input type="radio" name="minimaxLoginSource" value="file" />
+              <span><b>导入已有登录态文件</b><small>选择 auth.json 等 JSON 文件，不读取本机当前账号</small></span>
+            </label>
+          </div>
+        </div>
         <p id="platformHint" class="hint"></p>
         <div class="modal-actions">
           <button id="cancelAdd">取消</button>

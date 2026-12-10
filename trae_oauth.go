@@ -134,11 +134,11 @@ func (d traeDevice) deviceInfo(publicKeyPEM string) map[string]any {
 	}
 }
 
-// newTraeDevice reads the machine-level identifiers the Trae client uses.
-// If neither the account credential nor the local client storage exists,
-// stable per-account identifiers are generated.
+// newTraeDevice keeps a saved SignHub OAuth identity stable. New logins get
+// independent IDs instead of reusing the desktop client's identity, because
+// registering a new key under that identity can invalidate the client session.
 func newTraeDevice(credentialPath string) traeDevice {
-	st := traeDeviceSeed(credentialPath)
+	saved, _ := loadTraeAuth(credentialPath)
 	product := loadTraeProduct()
 	appVersion := strings.TrimSpace(os.Getenv("TRAE_APP_VERSION"))
 	if appVersion == "" {
@@ -157,8 +157,6 @@ func newTraeDevice(credentialPath string) traeDevice {
 	host, _ := os.Hostname()
 	model := traeDeviceModel()
 	d := traeDevice{
-		ID:          traeDeviceID(st),
-		MachineID:   asString(st["telemetry.machineId"]),
 		Name:        host,
 		Model:       model,
 		Brand:       traeDeviceBrand(),
@@ -167,6 +165,23 @@ func newTraeDevice(credentialPath string) traeDevice {
 		OSVersion:   traeOSVersion(),
 		AppVersion:  appVersion,
 		PackageType: packageType,
+	}
+	keepSaved := saved != nil
+	if keepSaved {
+		// Migrate credentials created by older versions, which copied the
+		// desktop IDs and would otherwise keep invalidating the client session.
+		if p, err := localTraeStoragePath(); err == nil {
+			if st, err := readTraeStorage(p); err == nil {
+				desktopID := traeDeviceID(st)
+				desktopMachine := asString(st["telemetry.machineId"])
+				keepSaved = (desktopID == "" || saved.DeviceID != desktopID) &&
+					(desktopMachine == "" || saved.MachineID != desktopMachine)
+			}
+		}
+	}
+	if keepSaved {
+		d.ID = saved.DeviceID
+		d.MachineID = saved.MachineID
 	}
 	if d.ID == "" {
 		d.ID = randomNumericID()
@@ -191,18 +206,6 @@ func (a *traeOAuthCred) device() traeDevice {
 		AppVersion:  a.AppVersion,
 		PackageType: a.PackageType,
 	}
-}
-
-func traeDeviceSeed(credentialPath string) map[string]any {
-	if st, err := readTraeStorage(credentialPath); err == nil {
-		return st
-	}
-	if p, err := localTraeStoragePath(); err == nil {
-		if st, err := readTraeStorage(p); err == nil {
-			return st
-		}
-	}
-	return map[string]any{}
 }
 
 func hostName() string {
