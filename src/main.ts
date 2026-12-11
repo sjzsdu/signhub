@@ -48,7 +48,9 @@ const PLATFORM_NAMES: Record<string, string> = {
   trae: "Trae",
   minimax: "MiniMax",
   codebuddy: "CodeBuddy",
-  qwenwork: "千问办公",
+  modelscope: "魔搭 ModelScope",
+  jimeng: "即梦AI",
+  kling: "可灵AI",
 };
 
 type PillKind = "ok" | "pending" | "error" | "idle";
@@ -222,7 +224,7 @@ function renderDetail(): void {
           acc.connected ? "去续期 / 重新连接" : "连接账号"
         }</button>
         ${
-          acc.platform === "minimax" || acc.platform === "qwenwork"
+          acc.platform === "minimax"
             ? `<button class="small" data-action="profile" data-id="${escapeHtml(acc.id)}">刷新账号信息</button>`
             : ""
         }

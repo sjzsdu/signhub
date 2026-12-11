@@ -25,7 +25,7 @@ SignHub 是一个用 [MyGo](https://github.com/egoist/mygo)（纯 Go + 系统 We
 ## 功能
 
 - **账号接入向导**：弹窗选择平台 → 按提示登录 → 自动捕获登录态，全程不需要你去找文件。
-- **五种登录机制**统一在一套账号模型下（见下表）。
+- **多种登录机制**统一在一套账号模型下（见下表）。
 - **手动与定时签到**：随时点"立即签到"，或设一个每日时间自动跑全部启用账号（默认 09:00）。定时触发按「到点或已过点」判断，应用开得晚了也不会漏签当天。
 - **未开放自动重试**：首轮跑完后，对结果为 `INACTIVE / NETWORK / ERROR / PENDING` 的账号每 30 分钟自动重跑，直到成功或 23:30 截止；`NO_AUTH / NO_SESSION` 这类凭据问题不重试，避免无意义地反复打平台。
 - **失败可归因**：结果码带中文语义（签到成功 / 今日已签到 / 今日待签到 / 活动未开放 / 登录态失效 / 未连接 / 网络异常 / 签到失败），行内直接显示原因，详情面板展开 adapter 返回的完整诊断 JSON。
@@ -44,7 +44,11 @@ SignHub 是一个用 [MyGo](https://github.com/egoist/mygo)（纯 Go + 系统 We
 | Trae | 客户端加密 token | 从本机已登录的 Trae 客户端导入 | 真实总积分 |
 | MiniMax | OAuth token | 复用本机 `mcode` 登录态，或发起设备码授权 | 仅 7 天签到面板，不显示 |
 | CodeBuddy | 本机插件登录态 | 从本机 CodeBuddy 插件目录导入 | `total_credits` |
-| 千问办公 | 网页 storage_state | 应用内打开登录页，登录成功后自动保存 | `daily_credits` |
+| 魔搭 ModelScope | 网页 cookie（`m_session_id`） | 应用内打开魔搭网页，登录后自动捕获 | 魔币余额 + 每日活跃积分流水 |
+| 即梦AI | 网页 cookie | 应用内打开即梦网页，登录后自动捕获 | 无公开接口，不显示 |
+| 可灵AI | 网页 cookie | 应用内打开可灵网页，登录后自动捕获 | 无公开接口，不显示 |
+
+即梦与可灵按「每日登录」自动发放积分 / 灵感值，网页上不一定会出现签到按钮。适配器会先在页面（含任务中心）按文字查找「签到 / 打卡 / 领取」，找不到时按登录自动发放处理并返回成功；若平台改版，可通过 `JIMENG_CHECKIN_URL` / `KLING_CHECKIN_URL` 指向具体签到页。
 
 ## 架构
 
@@ -64,9 +68,8 @@ Go backend
     |
     |  原生 Go adapter（无外部脚本 / 无 Python）
     v
-adapter_trae.go / adapter_minimax.go / adapter_codebuddy.go
-adapter_qwenwork.go（纯 HTTP）
-adapter_doubao.go（内置隐藏 WebView 执行页面 JS）
+adapter_trae.go / adapter_minimax.go / adapter_codebuddy.go / adapter_modelscope.go（纯 HTTP）
+adapter_doubao.go / adapter_webcheckin.go（内置隐藏 WebView 执行页面 JS）
 ```
 
 **adapter 契约**：每个平台的原生实现都接收该账号的登录态文件路径，返回统一结果：
@@ -77,7 +80,7 @@ adapter_doubao.go（内置隐藏 WebView 执行页面 JS）
 
 新增平台只需要三件事：在 `models.go` 注册平台与登录提示、在 `adapter.go` 的分发里加一个分支、在 `credentials.go` 的 `connect` 里加一个捕获分支。核心调度与看板不用改。
 
-签到执行全部是原生 Go：Trae / MiniMax / CodeBuddy / 千问办公直接走 HTTP（Trae 的加密 token 解密、MiniMax 的请求签名也都在 Go 里实现）；豆包需要页面 JavaScript 生成 `a_bogus`，由 MyGo 隐藏 WebView 加载签到页后执行 DOM 检测与点击，同样不依赖外部浏览器或脚本。
+签到执行全部是原生 Go：Trae / MiniMax / CodeBuddy / 魔搭直接走 HTTP（Trae 的加密 token 解密、MiniMax 的请求签名也都在 Go 里实现）；豆包需要页面 JavaScript 生成 `a_bogus`，即梦 / 可灵需要页面上的任务中心与按钮，均由 MyGo 隐藏 WebView 加载页面后执行 DOM 检测与点击，同样不依赖外部浏览器或脚本。
 
 ## 目录结构
 
@@ -86,12 +89,15 @@ main.go            应用入口：绑定服务、建窗口、起调度、托盘�
 models.go          平台注册表与 Account / SigninRecord 数据模型
 services.go        AccountService 与 SigninService（暴露给前端的 IPC 方法）
 appinfo.go         MetaService 与版本身份：tag → 注入 → 界面
-credentials.go     五种登录态的捕获、导入与校验
+credentials.go     各平台登录态的捕获、导入与校验
 adapter.go         平台分发与 adapter 结果类型
 adapter_trae.go    Trae：token 解密 + 签到 HTTP 接口
 adapter_minimax.go MiniMax：OAuth 续期 + 请求签名 + 签到
 adapter_codebuddy.go CodeBuddy：签到 HTTP 接口
-adapter_qwenwork.go 千问办公：登录态校验与积分查询
+adapter_modelscope.go 魔搭：触达登录接口 + 积分流水比对 + 余额
+adapter_webcheckin.go 即梦 / 可灵共用的隐藏 WebView 签到逻辑
+adapter_jimeng.go  即梦：隐藏 WebView 签到入口
+adapter_kling.go   可灵：隐藏 WebView 签到入口
 adapter_doubao.go  豆包：隐藏 WebView 驱动页面签到
 adapter_http.go    adapter 共用 HTTP 工具
 profile.go         账号身份解析与手机号 / 邮箱脱敏
@@ -167,6 +173,8 @@ SIGNHUB_IT=1 go test ./... -run 'TestAdaptersIntegration|TestRunAllIsolation' -v
 
 - **豆包当前总余额**没有可用接口。签到活动接口的 `progress.total_amount` 是"累计获得额度"而不是剩余额度，容易被误读，因此宁可不显示。
 - **MiniMax** 平台只提供 7 天签到面板，没有总积分字段。
+- **魔搭 ModelScope** 的「本次获得」来自积分流水里新增的 `daily_active` 记录；平台流水延迟时可能把刚发放的积分判断为「今日已签到」。
+- **即梦AI / 可灵AI** 没有公开签到接口，依赖页面文字匹配（签到 / 打卡 / 领取）。平台改版后可能找不到入口，此时按「登录自动发放」返回成功；可用 `JIMENG_CHECKIN_URL` / `KLING_CHECKIN_URL` 覆盖页面地址。
 - 签到依赖本地进程：窗口可以关到托盘，但托盘也不能关机的时段不会跑；要真正每天不漏，需要打开托盘菜单里的「开机自启」。
 - 桌面应用形态，移动端仅保留 `dev:ios` / `dev:android` 骨架，未实装。
 - 平台接口一改，adapter 就可能失效。定位是**辅助工具**，不做对抗性绕过开发。

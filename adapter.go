@@ -27,8 +27,12 @@ func runAdapter(parent context.Context, acc Account, credentialPath string) Adap
 		return runMinimaxAdapter(parent, credentialPath)
 	case PlatformCodeBuddy:
 		return runCodeBuddyAdapter(parent, credentialPath)
-	case PlatformQwenwork:
-		return runQwenworkAdapter(parent, credentialPath)
+	case PlatformModelscope:
+		return runModelscopeAdapter(parent, credentialPath)
+	case PlatformJimeng:
+		return runJimengAdapter(parent, acc, credentialPath)
+	case PlatformKling:
+		return runKlingAdapter(parent, acc, credentialPath)
 	}
 	return AdapterResult{Result: "ERROR", Report: fmt.Sprintf("不支持的平台：%s", acc.Platform)}
 }

@@ -45,52 +45,6 @@ func resolveMinimaxProfile(credentialPath string) (userProfile, error) {
 	}, nil
 }
 
-// resolveQwenworkProfile reads 千问办公's /auth/me directly.
-func resolveQwenworkProfile(credentialPath string) (userProfile, error) {
-	if st, err := os.Stat(credentialPath); err != nil || st.IsDir() {
-		return userProfile{}, errors.New("登录态文件不存在")
-	}
-	cookieHeader, _, err := qwenworkCookieHeader(credentialPath)
-	if err != nil {
-		return userProfile{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-
-	resp, err := qwenworkGet(ctx, qwenworkMePath, cookieHeader)
-	if err != nil {
-		return userProfile{}, errors.New("读取账号信息失败：" + err.Error())
-	}
-	if qwenworkUnauthenticated(resp) {
-		return userProfile{}, errors.New("登录态已失效")
-	}
-	if resp.Status != 200 || !qwenworkEnvelopeOK(resp.Body) {
-		return userProfile{}, errors.New("用户信息接口返回异常")
-	}
-	data := asMap(resp.Body["data"])
-	for _, key := range []string{"user", "userInfo"} {
-		if nested := asMap(data[key]); nested != nil {
-			merged := make(map[string]any, len(data)+len(nested))
-			for k, v := range data {
-				merged[k] = v
-			}
-			for k, v := range nested {
-				merged[k] = v
-			}
-			data = merged
-		}
-	}
-	name := firstNonEmpty(asString(data["name"]), asString(data["nickname"]), asString(data["nickName"]),
-		asString(data["displayName"]), asString(data["username"]))
-	phone := firstNonEmpty(asString(data["phone"]), asString(data["mobile"]), asString(data["phoneNumber"]))
-	return userProfile{
-		Name:   name,
-		Phone:  phone,
-		Email:  asString(data["email"]),
-		UserID: firstNonEmpty(asString(data["id"]), asString(data["userId"]), asString(data["uid"])),
-	}, nil
-}
-
 // refreshProfile fills DisplayName/Identifier from the platform credential
 // when the platform exposes them. Failures are silent: the alias remains.
 func (a *AccountService) refreshProfile(id string) (Account, error) {
@@ -98,17 +52,10 @@ func (a *AccountService) refreshProfile(id string) (Account, error) {
 	if !ok {
 		return Account{}, errors.New("账号不存在")
 	}
-	if acc.Platform != PlatformMinimax && acc.Platform != PlatformQwenwork {
+	if acc.Platform != PlatformMinimax {
 		return acc, nil
 	}
-	var p userProfile
-	var err error
-	switch acc.Platform {
-	case PlatformMinimax:
-		p, err = resolveMinimaxProfile(a.Store.CredentialPath(acc))
-	case PlatformQwenwork:
-		p, err = resolveQwenworkProfile(a.Store.CredentialPath(acc))
-	}
+	p, err := resolveMinimaxProfile(a.Store.CredentialPath(acc))
 	if err != nil {
 		return acc, err
 	}
@@ -126,7 +73,7 @@ func (a *AccountService) refreshProfile(id string) (Account, error) {
 // stay current without blocking the window.
 func (a *AccountService) refreshAllProfiles() {
 	for _, acc := range a.Store.Accounts() {
-		if (acc.Platform == PlatformMinimax || acc.Platform == PlatformQwenwork) && acc.Connected {
+		if acc.Platform == PlatformMinimax && acc.Connected {
 			_, _ = a.refreshProfile(acc.ID)
 		}
 	}

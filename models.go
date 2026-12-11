@@ -2,11 +2,13 @@ package main
 
 // Platform IDs of the adapters SignHub supports.
 const (
-	PlatformDoubao    = "doubao"
-	PlatformTrae      = "trae"
-	PlatformMinimax   = "minimax"
-	PlatformCodeBuddy = "codebuddy"
-	PlatformQwenwork  = "qwenwork"
+	PlatformDoubao     = "doubao"
+	PlatformTrae       = "trae"
+	PlatformMinimax    = "minimax"
+	PlatformCodeBuddy  = "codebuddy"
+	PlatformModelscope = "modelscope"
+	PlatformJimeng     = "jimeng"
+	PlatformKling      = "kling"
 )
 
 // PlatformInfo describes a platform shown in the "add account" picker.
@@ -23,7 +25,9 @@ var Platforms = []PlatformInfo{
 	{ID: PlatformTrae, Name: "Trae", LoginHint: "在 SignHub 中打开 Trae 登录页，每个账号独立登录"},
 	{ID: PlatformMinimax, Name: "MiniMax", LoginHint: "复用本机 mcode 登录态，或启动设备码授权"},
 	{ID: PlatformCodeBuddy, Name: "CodeBuddy", LoginHint: "从本机 CodeBuddy 插件导入登录态"},
-	{ID: PlatformQwenwork, Name: "千问办公", LoginHint: "打开浏览器登录千问办公，登录成功后自动保存登录态"},
+	{ID: PlatformModelscope, Name: "魔搭 ModelScope", LoginHint: "打开魔搭网页登录，登录后自动捕获登录态"},
+	{ID: PlatformJimeng, Name: "即梦AI", LoginHint: "打开即梦网页登录，登录后自动捕获登录态"},
+	{ID: PlatformKling, Name: "可灵AI", LoginHint: "打开可灵网页登录，登录后自动捕获登录态"},
 }
 
 // Account is one platform account. Credentials live in
@@ -38,7 +42,7 @@ type Account struct {
 	CredentialFile string `json:"credentialFile"`
 	LastError      string `json:"lastError"`
 	// DisplayName and Identifier are resolved from the platform credential
-	// when the platform exposes them (MiniMax / 千问办公). Name stays the
+	// when the platform exposes them (MiniMax). Name stays the
 	// user-editable alias and is the fallback.
 	DisplayName string `json:"displayName"`
 	Identifier  string `json:"identifier"`
@@ -77,6 +81,10 @@ type AdapterResult struct {
 	Report  string         `json:"report"`
 	Diag    map[string]any `json:"diag"`
 	Credits *int           `json:"credits"`
+	// Balance is the current account balance when the adapter reports it
+	// separately from Credits (e.g. ModelScope reports both the award and
+	// the remaining balance).
+	Balance *int `json:"balance"`
 	// Earned is the amount awarded by this run when the adapter reports it
 	// separately from Credits (e.g. CodeBuddy's credits is the total).
 	Earned *int `json:"earned"`

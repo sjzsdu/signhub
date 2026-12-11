@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -263,6 +262,10 @@ func (s *SigninService) runOne(acc Account) SigninRecord {
 		At:          now.Format(time.RFC3339),
 		DurationMs:  int(now.Sub(start) / time.Millisecond),
 	}
+	if res.Balance != nil {
+		rec.Balance = *res.Balance
+		rec.HasBalance = true
+	}
 	if res.Credits != nil {
 		switch acc.Platform {
 		case PlatformTrae, PlatformCodeBuddy:
@@ -274,7 +277,8 @@ func (s *SigninService) runOne(acc Account) SigninRecord {
 				rec.HasCredits = true
 			}
 		default:
-			// Doubao and MiniMax report what today's sign-in awarded.
+			// Doubao, MiniMax and the web-checkin platforms report what
+			// today's sign-in awarded.
 			rec.Credits = *res.Credits
 			rec.HasCredits = true
 		}
@@ -284,33 +288,7 @@ func (s *SigninService) runOne(acc Account) SigninRecord {
 		rec.Credits = *res.Earned
 		rec.HasCredits = true
 	}
-	// 千问办公不返回 credits 字段，余额在诊断数据的 daily_credits 里。
-	if acc.Platform == PlatformQwenwork {
-		if v, ok := diagInt(res.Diag, "daily_credits"); ok {
-			rec.Balance = v
-			rec.HasBalance = true
-		}
-	}
 	return s.Store.AddRecord(rec)
-}
-
-// diagInt reads an integer diagnostic value, tolerating JSON's float64.
-func diagInt(diag map[string]any, key string) (int, bool) {
-	v, ok := diag[key]
-	if !ok || v == nil {
-		return 0, false
-	}
-	switch n := v.(type) {
-	case int:
-		return n, true
-	case float64:
-		return int(n), true
-	case json.Number:
-		if i, err := n.Int64(); err == nil {
-			return int(i), true
-		}
-	}
-	return 0, false
 }
 
 // applyResult persists the side effects of a run: renewed balance and the

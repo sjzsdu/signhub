@@ -37,7 +37,6 @@ func TestAdaptersIntegration(t *testing.T) {
 		{"trae", PlatformTrae, integrationFixture("trae.storage.json")},
 		{"minimax", PlatformMinimax, integrationFixture("minimax.auth.json")},
 		{"codebuddy", PlatformCodeBuddy, integrationFixture("codebuddy.auth.info")},
-		{"qwenwork", PlatformQwenwork, integrationFixture("qwenwork.state.json")},
 	}
 	for _, tc := range cases {
 		tc := tc

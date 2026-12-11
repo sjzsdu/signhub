@@ -19,10 +19,31 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const doubaoLoginTimeout = 5 * time.Minute
+const loginCaptureTimeout = 5 * time.Minute
 
-// stateCookie is one cookie of a Playwright storage_state file. Both the
-// Doubao and 千问办公 login flows save this format.
+// cookieLoginSpec describes how one platform's login window is captured.
+type cookieLoginSpec struct {
+	// URL is the page opened for login.
+	URL string
+	// Domain filters the cookies kept from the login session.
+	Domain string
+	// Title is the window title; %s is the account alias.
+	Title string
+	// Note is announced after a successful capture.
+	Note string
+	// Markers are cookie names that prove the login completed.
+	Markers []string
+	// MinCookies allows capture without a known marker, for platforms whose
+	// cookie names are not stable.
+	MinCookies int
+	// RequireLoggedInURL skips capture while the page still looks like a
+	// login page, which guards platforms that set anonymous cookies before
+	// the user signs in.
+	RequireLoggedInURL bool
+}
+
+// stateCookie is one cookie of a Playwright storage_state file. The Doubao
+// login flow saves this format.
 type stateCookie struct {
 	Name     string  `json:"name"`
 	Value    string  `json:"value"`
@@ -60,8 +81,35 @@ func (a *AccountService) connect(acc Account) (string, error) {
 			return "", err
 		}
 		return "已导入本机 CodeBuddy 登录态", nil
-	case PlatformQwenwork:
-		return a.startQwenworkLogin(acc)
+	case PlatformModelscope:
+		a.connectCookieLogin(acc, cookieLoginSpec{
+			URL:     "https://modelscope.cn/login",
+			Domain:  "modelscope.cn",
+			Title:   "SignHub - 登录魔搭（%s）",
+			Note:    "魔搭登录态已捕获",
+			Markers: []string{"m_session_id"},
+		})
+		return "已打开魔搭登录窗口，请登录，登录成功后会自动捕获登录态", nil
+	case PlatformJimeng:
+		a.connectCookieLogin(acc, cookieLoginSpec{
+			URL:     "https://jimeng.jianying.com/ai-tool/home",
+			Domain:  "jianying.com",
+			Title:   "SignHub - 登录即梦（%s）",
+			Note:    "即梦登录态已捕获",
+			Markers: []string{"sessionid", "sessionid_ss"},
+		})
+		return "已打开即梦登录窗口，请登录，登录成功后会自动捕获登录态", nil
+	case PlatformKling:
+		a.connectCookieLogin(acc, cookieLoginSpec{
+			URL:                klingLoginURL(),
+			Domain:             "klingai.com",
+			Title:              "SignHub - 登录可灵（%s）",
+			Note:               "可灵登录态已捕获",
+			Markers:            []string{"klingai_token", "kling_token", "userId", "user_id"},
+			MinCookies:         4,
+			RequireLoggedInURL: true,
+		})
+		return "已打开可灵登录窗口，请登录，登录成功后会自动捕获登录态", nil
 	}
 	return "", fmt.Errorf("不支持的平台：%s", acc.Platform)
 }
@@ -78,13 +126,26 @@ func (a *AccountService) connectFresh(acc Account) (string, error) {
 // connectDoubao opens the doubao page in an isolated per-account session
 // and polls that session's cookies until sessionid appears.
 func (a *AccountService) connectDoubao(acc Account) {
+	a.connectCookieLogin(acc, cookieLoginSpec{
+		URL:     "https://www.doubao.com/chat/",
+		Domain:  "doubao.com",
+		Title:   "SignHub - 登录豆包（%s）",
+		Note:    "豆包登录态已捕获",
+		Markers: []string{"sessionid", "sessionid_ss"},
+	})
+}
+
+// connectCookieLogin opens spec.URL in an isolated per-account session and
+// polls its cookies, saving a Playwright storage_state once the login looks
+// complete.
+func (a *AccountService) connectCookieLogin(acc Account, spec cookieLoginSpec) {
 	sess := mygo.NewSession("account-" + acc.ID)
 	// A fresh login window must not inherit cookies of an older attempt.
 	_ = sess.Cookies.Clear()
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:  fmt.Sprintf("SignHub - 登录豆包（%s）", acc.Name),
-		URL:    "https://www.doubao.com/chat/",
+		Title:  fmt.Sprintf(spec.Title, acc.Name),
+		URL:    spec.URL,
 		Width:  1000,
 		Height: 760,
 		Page:   mygo.PageOptions{Session: sess},
@@ -112,7 +173,7 @@ func (a *AccountService) connectDoubao(acc Account) {
 	})
 
 	go func() {
-		deadline := time.NewTimer(doubaoLoginTimeout)
+		deadline := time.NewTimer(loginCaptureTimeout)
 		defer deadline.Stop()
 		ticker := time.NewTicker(1500 * time.Millisecond)
 		defer ticker.Stop()
@@ -124,8 +185,8 @@ func (a *AccountService) connectDoubao(acc Account) {
 				finish(errors.New("等待登录超时，请重试"))
 				return
 			case <-ticker.C:
-				cookies, err := sess.Cookies.List(mygo.CookieFilter{Domain: "doubao.com"})
-				if err != nil || !hasSessionCookie(cookies) {
+				cookies, err := sess.Cookies.List(mygo.CookieFilter{Domain: spec.Domain})
+				if err != nil || !cookieLoginReady(spec, cookies, loginWindowURL(win)) {
 					continue
 				}
 				state := storageState{Cookies: make([]stateCookie, 0, len(cookies)), Origins: []any{}}
@@ -153,20 +214,55 @@ func (a *AccountService) connectDoubao(acc Account) {
 				// next login window starts clean.
 				_ = sess.Cookies.Clear()
 				finish(nil)
-				a.updateConnectResult(acc.ID, "豆包登录态已捕获", nil)
+				a.updateConnectResult(acc.ID, spec.Note, nil)
 				return
 			}
 		}
 	}()
 }
 
-func hasSessionCookie(cookies []mygo.Cookie) bool {
+// cookieLoginReady decides whether the captured cookies mean the user has
+// actually signed in, not merely that the landing page has loaded.
+func cookieLoginReady(spec cookieLoginSpec, cookies []mygo.Cookie, pageURL string) bool {
+	if len(cookies) == 0 {
+		return false
+	}
+	if spec.RequireLoggedInURL && (pageURL == "" || looksLikeLoginURL(pageURL)) {
+		return false
+	}
+	if spec.MinCookies > 0 && len(cookies) >= spec.MinCookies {
+		return true
+	}
 	for _, c := range cookies {
-		if c.Name == "sessionid" || c.Name == "sessionid_ss" {
+		for _, marker := range spec.Markers {
+			if c.Name == marker {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func looksLikeLoginURL(u string) bool {
+	l := strings.ToLower(u)
+	for _, marker := range []string{"login", "signin", "logon", "passport"} {
+		if strings.Contains(l, marker) {
 			return true
 		}
 	}
 	return false
+}
+
+// loginWindowURL reads the live page URL; an empty result means the page is
+// not available yet.
+func loginWindowURL(win *mygo.Window) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	v, err := win.Page().EvalContext(ctx, "location.href")
+	if err != nil {
+		return ""
+	}
+	return asString(v)
 }
 
 func expiresUnix(t time.Time) float64 {
@@ -270,102 +366,6 @@ func (a *AccountService) importLocalCodeBuddy(acc Account) error {
 	}
 	a.updateConnectResult(acc.ID, "已导入本机 CodeBuddy 登录态", nil)
 	return nil
-}
-
-const qwenworkLoginTimeout = 8 * time.Minute
-
-// startQwenworkLogin opens the 千问办公 app in an isolated per-account
-// session and polls its cookies. Once the login cookies can call the
-// user-info API, they are saved as this account's credential.
-func (a *AccountService) startQwenworkLogin(acc Account) (string, error) {
-	sess := mygo.NewSession("account-" + acc.ID)
-	_ = sess.Cookies.Clear()
-
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:  fmt.Sprintf("SignHub - 登录千问办公（%s）", acc.Name),
-		URL:    qwenworkAPIBase() + "/app/",
-		Width:  1280,
-		Height: 900,
-		Page:   mygo.PageOptions{Session: sess},
-	})
-	win.Focus()
-
-	credPath := a.Store.CredentialPath(acc)
-	if err := os.MkdirAll(filepath.Dir(credPath), 0o700); err != nil {
-		win.Close()
-		return "", err
-	}
-
-	var once sync.Once
-	finished := make(chan struct{})
-	finish := func(err error, note string) {
-		once.Do(func() {
-			close(finished)
-			if err != nil {
-				a.updateConnectResult(acc.ID, "", err)
-			} else {
-				a.updateConnectResult(acc.ID, note, nil)
-			}
-			win.Close()
-		})
-	}
-	win.OnClosed(func() {
-		select {
-		case <-finished:
-		default:
-			finish(errors.New("登录窗口已关闭，未捕获到千问办公登录态"), "")
-		}
-	})
-
-	go func() {
-		deadline := time.NewTimer(qwenworkLoginTimeout)
-		defer deadline.Stop()
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-finished:
-				return
-			case <-deadline.C:
-				finish(errors.New("等待千问办公登录超时，请重试"), "")
-				return
-			case <-ticker.C:
-				cookies, err := sess.Cookies.List(mygo.CookieFilter{Domain: "qwenwork.cn"})
-				if err != nil || len(cookies) == 0 {
-					continue
-				}
-				if err := qwenworkCheckSession(context.Background(), cookieHeaderFromSession(cookies)); err != nil {
-					continue
-				}
-				state := storageState{Cookies: make([]stateCookie, 0, len(cookies)), Origins: []any{}}
-				for _, c := range cookies {
-					state.Cookies = append(state.Cookies, stateCookie{
-						Name:     c.Name,
-						Value:    c.Value,
-						Domain:   c.Domain,
-						Path:     c.Path,
-						Expires:  expiresUnix(c.Expires),
-						HTTPOnly: c.HTTPOnly,
-						Secure:   c.Secure,
-						SameSite: sameSiteName(c.SameSite),
-					})
-				}
-				data, err := json.MarshalIndent(state, "", "  ")
-				if err == nil {
-					err = writeFile0600(credPath, data)
-				}
-				if err != nil {
-					finish(err, "")
-					return
-				}
-				_ = sess.Cookies.Clear()
-				finish(nil, "已保存千问办公登录态")
-				return
-			}
-		}
-	}()
-
-	return "已打开浏览器，请在窗口中登录千问办公（扫码 / 手机号），登录成功后会自动保存", nil
 }
 
 // importLocalMinimax copies a usable mcode auth file found under
@@ -600,7 +600,7 @@ func (a *AccountService) importCredential(acc Account) (string, error) {
 	switch acc.Platform {
 	case PlatformMinimax:
 		err = copyMinimaxAuth(src, a.Store.CredentialPath(acc))
-	case PlatformDoubao:
+	case PlatformDoubao, PlatformModelscope, PlatformJimeng, PlatformKling:
 		var st storageState
 		if json.Unmarshal(data, &st) != nil || len(st.Cookies) == 0 {
 			return "", errors.New("文件不是 Playwright storage_state（缺少 cookies）")
@@ -609,12 +609,6 @@ func (a *AccountService) importCredential(acc Account) (string, error) {
 	case PlatformTrae:
 		err = writeFile0600(a.Store.CredentialPath(acc), data)
 	case PlatformCodeBuddy:
-		err = writeFile0600(a.Store.CredentialPath(acc), data)
-	case PlatformQwenwork:
-		var st storageState
-		if json.Unmarshal(data, &st) != nil || len(st.Cookies) == 0 {
-			return "", errors.New("文件不是 Playwright storage_state（缺少 cookies）")
-		}
 		err = writeFile0600(a.Store.CredentialPath(acc), data)
 	default:
 		err = fmt.Errorf("不支持的平台：%s", acc.Platform)
@@ -760,7 +754,7 @@ func (a *AccountService) updateConnectResult(id, note string, err error) {
 	if err == nil && note != "" {
 		emitNotify(fmt.Sprintf("%s：%s", acc.Name, note))
 	}
-	if err == nil && (acc.Platform == PlatformMinimax || acc.Platform == PlatformQwenwork) {
+	if err == nil && acc.Platform == PlatformMinimax {
 		_, _ = a.refreshProfile(acc.ID)
 	}
 }

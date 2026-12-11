@@ -304,8 +304,12 @@ func credentialName(platform string) string {
 		return "minimax.auth.json"
 	case PlatformCodeBuddy:
 		return "codebuddy.auth.info"
-	case PlatformQwenwork:
-		return "qwenwork.state.json"
+	case PlatformModelscope:
+		return "modelscope.cookies.json"
+	case PlatformJimeng:
+		return "jimeng.cookies.json"
+	case PlatformKling:
+		return "kling.cookies.json"
 	}
 	return "credential.json"
 }

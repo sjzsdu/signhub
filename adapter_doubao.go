@@ -95,7 +95,7 @@ func runDoubaoAdapter(parent context.Context, acc Account, credentialPath string
 	}()
 
 	page := win.Page()
-	waitDoubaoPage(ctx, page, 60*time.Second)
+	waitPageLoaded(ctx, page, 60*time.Second)
 	select {
 	case <-time.After(doubaoSettleDelay):
 	case <-ctx.Done():
@@ -309,7 +309,7 @@ func saveDoubaoState(credentialPath string, sess *mygo.Session) error {
 	return writeFile0600(credentialPath, data)
 }
 
-func waitDoubaoPage(ctx context.Context, page *mygo.Page, timeout time.Duration) {
+func waitPageLoaded(ctx context.Context, page *mygo.Page, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if v, err := page.EvalContext(ctx, "location.href + '|' + document.readyState"); err == nil {
