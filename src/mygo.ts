@@ -137,8 +137,10 @@ export const SigninService = {
   /** Run signs in one account and records the result. */
   run: bind<[string], SigninRecord>("SigninService.Run", (id: string) => [id]),
   /**
-   * RunAll signs in every enabled account. One failure does not stop the
-   * rest; at most two adapters run at once.
+   * RunAll signs in every enabled account that has not already succeeded
+   * today. Accounts already signed in (CLAIMED/ALREADY/OK) are skipped so a
+   * second "run all" does not redo them. One failure does not stop the rest;
+   * at most two adapters run at once.
    */
   runAll: bind<[], SigninRecord[]>("SigninService.RunAll", () => []),
   /** Today returns today's records, newest first. */

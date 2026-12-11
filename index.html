@@ -18,6 +18,7 @@
       <div class="topbar-actions">
         <label class="time">每日 <input id="dailyTime" type="time" /></label>
         <button id="runAll" class="primary">运行全部</button>
+        <button id="addBtn" class="primary">+ 添加账号</button>
       </div>
     </header>
 
@@ -27,7 +28,10 @@
           <h2>账号看板</h2>
           <p class="subtle" id="boardSummary">正在加载…</p>
         </div>
-        <button id="addBtn" class="primary">+ 添加账号</button>
+        <div id="viewToggle" class="view-toggle" role="group" aria-label="切换视图">
+          <button type="button" data-view="cards" class="active">卡片</button>
+          <button type="button" data-view="table">列表</button>
+        </div>
       </section>
 
       <div id="toast" class="toast" hidden></div>
@@ -43,22 +47,28 @@
         <button id="emptyAddBtn" class="primary">添加第一个账号</button>
       </section>
 
-      <section id="board" class="board" hidden>
-        <table>
-          <thead>
-            <tr>
-              <th>账号</th>
-              <th>平台</th>
-              <th>登录态</th>
-              <th>今日状态</th>
-              <th>当前积分</th>
-              <th>本次获得</th>
-              <th>累计获得</th>
-              <th class="right">操作</th>
-            </tr>
-          </thead>
-          <tbody id="rows"></tbody>
-        </table>
+      <section id="board" class="board-region" hidden>
+        <div id="filters" class="filters" role="group" aria-label="按平台筛选"></div>
+
+        <div id="cards" class="cards"></div>
+
+        <div id="tableBoard" class="board">
+          <table>
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>平台</th>
+                <th>登录态</th>
+                <th>今日状态</th>
+                <th>当前积分</th>
+                <th>本次获得</th>
+                <th>累计获得</th>
+                <th class="right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
       </section>
     </main>
 

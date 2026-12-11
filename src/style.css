@@ -90,7 +90,9 @@ body {
 .topbar-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.8rem;
+  flex-wrap: wrap;
 }
 
 .time {
@@ -194,7 +196,7 @@ button.small {
 }
 
 .board {
-  margin-top: 1rem;
+  margin-top: 0;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -432,6 +434,202 @@ pre.diag {
   font-size: 0.84rem;
 }
 
+.view-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.view-toggle[hidden] {
+  display: none;
+}
+
+.view-toggle button {
+  border: none;
+  background: transparent;
+  padding: 0.4rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.view-toggle button:hover {
+  color: var(--fg);
+}
+
+.view-toggle button.active {
+  background: var(--card);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0 0 0.9rem;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.36rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.filter-chip span {
+  font-size: 0.72rem;
+  padding: 0.02rem 0.42rem;
+  border-radius: 999px;
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+}
+
+.filter-chip:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.filter-chip.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--card));
+  font-weight: 600;
+}
+
+.filter-chip.active span {
+  background: var(--accent);
+  color: #fff;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 0.9rem;
+}
+
+.cards[hidden] {
+  display: none;
+}
+
+.acc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.05rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.acc-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.08);
+  transform: translateY(-1px);
+}
+
+.acc-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.acc-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.platform-badge {
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  white-space: nowrap;
+}
+
+.card-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+.card-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.card-identity .acc-name {
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.7rem 0.8rem;
+  background: var(--bg);
+  border-radius: 11px;
+}
+
+.card-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.card-stats dt {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.card-stats dd {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-stats dd.gain {
+  color: var(--ok-fg);
+}
+
+.card-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: auto;
+}
+
+.card-actions button {
+  flex: 1;
+}
+
 .empty-state {
   background: var(--card);
   border: 1px dashed var(--line);
@@ -663,4 +861,36 @@ details.diag-box summary {
 .history-list .res {
   font-weight: 600;
   color: var(--fg);
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .cards {
+    grid-template-columns: 1fr;
+  }
+
+  .platform-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .history-list li {
+    grid-template-columns: 5.5rem 1fr;
+  }
+
+  .history-list li span:last-child {
+    grid-column: 1 / -1;
+  }
 }

@@ -13,6 +13,27 @@ let busyIds = new Set<string>();
 let modalPlatform: string | null = null;
 let minimaxLoginSource: "auto" | "file" = "auto";
 let currentDay = localDay();
+let platformFilter = "";
+type ViewMode = "cards" | "table";
+let viewMode: ViewMode = readViewMode();
+
+const VIEW_KEY = "signhub.view";
+
+function readViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "table" ? "table" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
+function saveViewMode(): void {
+  try {
+    localStorage.setItem(VIEW_KEY, viewMode);
+  } catch {
+    /* 存储不可用时只在本次会话生效 */
+  }
+}
 
 function localDay(): string {
   const d = new Date();
@@ -130,6 +151,7 @@ async function load(): Promise<void> {
     if (!todayByAccount.has(rec.accountId)) todayByAccount.set(rec.accountId, rec);
   }
   if (selected && !accounts.some((a) => a.id === selected)) selected = null;
+  if (platformFilter && !accounts.some((a) => a.platform === platformFilter)) platformFilter = "";
   render();
 }
 
@@ -137,6 +159,7 @@ function render(): void {
   const hasAccounts = accounts.length > 0;
   $("#emptyState").hidden = hasAccounts;
   $("#board").hidden = !hasAccounts;
+  $("#viewToggle").hidden = !hasAccounts;
 
   const signed = accounts.filter((a) => statusOf(todayByAccount.get(a.id)).kind === "ok").length;
   const renewal = accounts.filter((a) => a.needsRenewal).length;
@@ -145,40 +168,126 @@ function render(): void {
     : "";
   $("#boardSummary").textContent = summary || "还没有账号";
 
-  const tbody = $("#rows");
-  tbody.innerHTML = accounts
-    .map((acc) => {
-      const rec = todayByAccount.get(acc.id);
-      const status = statusOf(rec);
-      const login = loginOf(acc);
-      const busy = busyIds.has(acc.id) || runningAll;
-      const signed = status.kind === "ok";
-      const note = status.kind === "error" || login.kind === "error" ? (rec?.report || acc.lastError) : "";
-      return `
-        <tr data-id="${escapeHtml(acc.id)}" class="${acc.id === selected ? "selected" : ""}">
-          <td>
-            <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
-            <span class="acc-sub">${escapeHtml(subOf(acc))}</span>
-          </td>
-          <td>${escapeHtml(PLATFORM_NAMES[acc.platform] ?? acc.platform)}</td>
-          <td>${pill(login)}</td>
-          <td>
-            ${pill(status)}
-            ${note ? `<span class="status-note" title="${escapeHtml(note)}">${escapeHtml(note)}</span>` : ""}
-          </td>
-          <td>${acc.hasBalance ? String(acc.balance) : "—"}</td>
-          <td>${rec?.hasCredits ? `+${rec.credits}` : "—"}</td>
-          <td>${acc.earnedCredits > 0 ? String(acc.earnedCredits) : "0"}</td>
-          <td class="right">
-            <div class="actions">
-              <button class="small" data-action="signin" ${busy || signed ? "disabled" : ""}>${busy ? "签到中…" : signed ? "已签到" : "签到"}</button>
-              <button class="small" data-action="renew">${acc.connected ? "续期" : "连接"}</button>
-            </div>
-          </td>
-        </tr>`;
-    })
-    .join("");
+  renderFilters();
+
+  const visible = platformFilter ? accounts.filter((a) => a.platform === platformFilter) : accounts;
+
+  $("#cards").innerHTML = visible.map((acc) => renderCard(acc)).join("");
+  $("#rows").innerHTML = visible.map((acc) => renderRow(acc)).join("");
+
+  $("#cards").hidden = viewMode !== "cards";
+  $("#tableBoard").hidden = viewMode !== "table";
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#viewToggle button[data-view]")) {
+    const active = button.dataset.view === viewMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+
   renderDetail();
+}
+
+function renderFilters(): void {
+  const counts = new Map<string, number>();
+  for (const acc of accounts) counts.set(acc.platform, (counts.get(acc.platform) ?? 0) + 1);
+
+  const order = platforms.map((p) => p.id);
+  const platformIds = [...counts.keys()].sort((a, b) => {
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
+    return (ia === -1 ? Number.MAX_SAFE_INTEGER : ia) - (ib === -1 ? Number.MAX_SAFE_INTEGER : ib);
+  });
+
+  const chips = [
+    `<button type="button" class="filter-chip ${platformFilter === "" ? "active" : ""}" data-platform="">
+      全部<span>${accounts.length}</span>
+    </button>`,
+  ];
+  for (const platform of platformIds) {
+    const name = PLATFORM_NAMES[platform] ?? platform;
+    chips.push(`
+      <button type="button" class="filter-chip ${platformFilter === platform ? "active" : ""}" data-platform="${escapeHtml(platform)}">
+        ${escapeHtml(name)}<span>${counts.get(platform) ?? 0}</span>
+      </button>`);
+  }
+  $("#filters").innerHTML = chips.join("");
+}
+
+interface CardData {
+  rec: SigninRecord | undefined;
+  status: Status;
+  login: Status;
+  busy: boolean;
+  signed: boolean;
+  note: string;
+}
+
+function cardData(acc: Account): CardData {
+  const rec = todayByAccount.get(acc.id);
+  const status = statusOf(rec);
+  const login = loginOf(acc);
+  return {
+    rec,
+    status,
+    login,
+    busy: busyIds.has(acc.id) || runningAll,
+    signed: status.kind === "ok",
+    note: status.kind === "error" || login.kind === "error" ? rec?.report || acc.lastError : "",
+  };
+}
+
+function renderCard(acc: Account): string {
+  const { rec, status, login, busy, signed, note } = cardData(acc);
+  return `
+    <article class="acc-card ${acc.id === selected ? "selected" : ""}" data-id="${escapeHtml(acc.id)}" tabindex="0" role="group" aria-label="查看 ${escapeHtml(labelOf(acc))} 详情">
+      <div class="card-top">
+        <span class="platform-badge">${escapeHtml(PLATFORM_NAMES[acc.platform] ?? acc.platform)}</span>
+        <div class="card-pills">
+          ${!acc.enabled ? '<span class="pill idle">已停用</span>' : ""}
+          ${pill(login)}
+          ${pill(status)}
+        </div>
+      </div>
+      <div class="card-identity">
+        <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
+        <span class="acc-sub">${escapeHtml(subOf(acc))}</span>
+      </div>
+      <dl class="card-stats">
+        <div><dt>当前积分</dt><dd>${acc.hasBalance ? String(acc.balance) : "—"}</dd></div>
+        <div><dt>本次获得</dt><dd class="gain">${rec?.hasCredits ? `+${rec.credits}` : "—"}</dd></div>
+        <div><dt>本软件累计</dt><dd>${acc.earnedCredits > 0 ? String(acc.earnedCredits) : "0"}</dd></div>
+      </dl>
+      ${note ? `<span class="status-note" title="${escapeHtml(note)}">${escapeHtml(note)}</span>` : ""}
+      <div class="card-actions">
+        <button class="small primary" data-action="signin" ${busy || signed ? "disabled" : ""}>${busy ? "签到中…" : signed ? "已签到" : "签到"}</button>
+        <button class="small" data-action="renew">${acc.connected ? "续期" : "连接"}</button>
+      </div>
+    </article>`;
+}
+
+function renderRow(acc: Account): string {
+  const { rec, status, login, busy, signed, note } = cardData(acc);
+  return `
+    <tr data-id="${escapeHtml(acc.id)}" class="${acc.id === selected ? "selected" : ""}">
+      <td>
+        <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
+        <span class="acc-sub">${escapeHtml(subOf(acc))}</span>
+      </td>
+      <td>${escapeHtml(PLATFORM_NAMES[acc.platform] ?? acc.platform)}</td>
+      <td>${pill(login)}</td>
+      <td>
+        ${pill(status)}
+        ${note ? `<span class="status-note" title="${escapeHtml(note)}">${escapeHtml(note)}</span>` : ""}
+      </td>
+      <td>${acc.hasBalance ? String(acc.balance) : "—"}</td>
+      <td>${rec?.hasCredits ? `+${rec.credits}` : "—"}</td>
+      <td>${acc.earnedCredits > 0 ? String(acc.earnedCredits) : "0"}</td>
+      <td class="right">
+        <div class="actions">
+          <button class="small" data-action="signin" ${busy || signed ? "disabled" : ""}>${busy ? "签到中…" : signed ? "已签到" : "签到"}</button>
+          <button class="small" data-action="renew">${acc.connected ? "续期" : "连接"}</button>
+        </div>
+      </td>
+    </tr>`;
 }
 
 function renderDetail(): void {
@@ -482,6 +591,49 @@ function bindUi(): void {
       return;
     }
     selected = id;
+    render();
+  });
+
+  $("#cards").addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const card = target.closest<HTMLElement>("article[data-id]");
+    if (!card?.dataset.id) return;
+    const id = card.dataset.id;
+    const button = target.closest<HTMLButtonElement>("button[data-action]");
+    if (button?.dataset.action) {
+      event.stopPropagation();
+      handleAction(button.dataset.action, id);
+      return;
+    }
+    selected = id;
+    render();
+  });
+
+  $("#cards").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button")) return;
+    const card = target.closest<HTMLElement>("article[data-id]");
+    if (!card?.dataset.id) return;
+    event.preventDefault();
+    selected = card.dataset.id;
+    render();
+  });
+
+  $("#filters").addEventListener("click", (event) => {
+    const chip = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-platform]");
+    if (!chip) return;
+    platformFilter = chip.dataset.platform ?? "";
+    render();
+  });
+
+  $("#viewToggle").addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-view]");
+    if (!button?.dataset.view) return;
+    const mode = button.dataset.view === "table" ? "table" : "cards";
+    if (mode === viewMode) return;
+    viewMode = mode;
+    saveViewMode();
     render();
   });
 

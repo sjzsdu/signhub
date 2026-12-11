@@ -19,6 +19,15 @@ const (
 	browserUA             = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
+// modelscopeDailyRules are the ledger rule keys of the daily sign-in grant.
+// Rows are aggregated per (day, rule_key): a second grant the same day grows
+// the row's total_amount instead of adding a new row, so we compare the
+// day's summed amount, not row identity.
+var modelscopeDailyRules = map[string]bool{
+	"daily_active":     true,
+	"aliyun_bindlogin": true,
+}
+
 func modelscopeBaseFromEnv() string {
 	if v := strings.TrimSpace(os.Getenv("MODELSCOPE_BASE_URL")); v != "" {
 		return strings.TrimRight(v, "/")
@@ -26,10 +35,17 @@ func modelscopeBaseFromEnv() string {
 	return modelscopeBaseURL
 }
 
-// runModelscopeAdapter signs in through the user login-info endpoint, which
-// is what grants the daily active reward. The reward itself is read from the
-// credits ledger: a new daily_active entry after the call means this run
-// claimed it, no new entry means it was already granted today.
+// beijingDay is today's date in Beijing (UTC+8), the timezone ModelScope
+// stamps the credit ledger in.
+func beijingDay() string {
+	return time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+}
+
+// runModelscopeAdapter signs in through the user login-info endpoint.
+// ModelScope has no check-in API: a website sign-in (which login/info counts
+// as) auto-grants the daily reward, once per Beijing day. We read the credit
+// ledger before and after the touch; a growth in today's daily-rule amount
+// means this run claimed it.
 func runModelscopeAdapter(parent context.Context, credentialPath string) AdapterResult {
 	ctx, cancel := context.WithTimeout(parent, 2*modelscopeTimeout)
 	defer cancel()
@@ -47,70 +63,89 @@ func runModelscopeAdapter(parent context.Context, credentialPath string) Adapter
 		return AdapterResult{Result: "NO_SESSION", Report: "魔搭登录态里没有 m_session_id，请重新登录魔搭"}
 	}
 
-	diag := map[string]any{"base_url": modelscopeBaseFromEnv()}
+	today := beijingDay()
+	diag := map[string]any{"base_url": modelscopeBaseFromEnv(), "today": today}
 
 	before, beforeErr := modelscopeTransactions(ctx, cookieHeader)
+	beforeSum := 0
+	if beforeErr == nil {
+		beforeSum = modelscopeTodayGrant(before, today)
+	}
+	diag["before_grant"] = beforeSum
+	diag["transactions_before"] = len(before)
+
+	// Already granted today: do not touch again, so we don't record an extra
+	// sign-in for nothing.
+	if beforeErr == nil && beforeSum > 0 {
+		return modelscopeWithBalance(ctx, cookieHeader, AdapterResult{
+			Result: "ALREADY", Report: "魔搭今日已签到，无需重复领取", Diag: diag,
+		})
+	}
+
 	loginInfo, err := modelscopeGet(ctx, modelscopeLoginInfo, cookieHeader)
 	if err != nil {
-		return AdapterResult{Result: "NETWORK", Report: "无法连接魔搭：" + err.Error(), Diag: diag}
+		return modelscopeWithBalance(ctx, cookieHeader, AdapterResult{
+			Result: "NETWORK", Report: "无法连接魔搭：" + err.Error(), Diag: diag,
+		})
 	}
 	diag["login_info_status"] = loginInfo.Status
 	if ok, reason := modelscopeLoggedIn(loginInfo); !ok {
 		return AdapterResult{Result: "NO_SESSION", Report: "魔搭登录态已失效，请重新登录魔搭（" + reason + "）", Diag: diag}
 	}
 
-	// The ledger can lag behind the award; short retries avoid reporting
-	// "already claimed" for a reward that was just issued.
-	var after []modelscopeTx
-	afterReady := false
-	for attempt := 0; attempt < 3; attempt++ {
+	// The ledger can lag behind the award; poll until today's daily-rule
+	// amount grows or the retries run out.
+	afterSum := beforeSum
+	afterReady := beforeErr == nil
+	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-time.After(1500 * time.Millisecond):
 			case <-ctx.Done():
 			}
 		}
-		list, err := modelscopeTransactions(ctx, cookieHeader)
+		rows, err := modelscopeTransactions(ctx, cookieHeader)
 		if err != nil {
 			continue
 		}
-		after, afterReady = list, true
-		if beforeErr != nil || modelscopeHasNewDaily(before, after) {
+		afterReady = true
+		if s := modelscopeTodayGrant(rows, today); s > afterSum {
+			afterSum = s
 			break
 		}
 	}
+	diag["after_grant"] = afterSum
 
+	var result, report string
 	var credits *int
-	result := "ALREADY"
-	report := "魔搭今日已签到，无需重复领取"
-	if beforeErr != nil {
-		// Without a baseline we cannot prove this run earned anything, so
-		// report success without claiming a specific amount.
+	gain := afterSum - beforeSum
+	switch {
+	case gain > 0:
+		result = "CLAIMED"
+		report = fmt.Sprintf("魔搭签到成功，获得 %d 积分", gain)
+		credits = intPtr(gain)
+	case beforeErr != nil:
 		result = "OK"
-		report = "已调用魔搭签到接口；积分流水暂不可读，未计算本次获得"
-	} else if afterReady {
-		if modelscopeHasNewDaily(before, after) {
-			earned, _ := modelscopeNewEarn(before, after)
-			result = "CLAIMED"
-			report = fmt.Sprintf("魔搭签到成功，获得 %d 积分", earned)
-			if earned <= 0 {
-				report = "魔搭签到成功"
-			} else {
-				credits = intPtr(earned)
-			}
-		}
-	} else {
+		report = "已登录魔搭；积分流水暂不可读，未计算本次获得"
+	case !afterReady:
 		result = "OK"
-		report = "已调用魔搭签到接口；积分流水读取失败，未计算本次获得"
+		report = "已登录魔搭；积分流水读取失败，无法确认是否发放"
+	default:
+		// The sign-in went through but the platform granted nothing today.
+		result = "OK"
+		report = "已登录魔搭，今日暂未发放积分（平台按每日登录自动发放，部分账号/时段可能延迟或不发放）"
 	}
-	diag["transactions_before"] = len(before)
-	diag["transactions_after"] = len(after)
+	return modelscopeWithBalance(ctx, cookieHeader, AdapterResult{
+		Result: result, Report: report, Credits: credits, Diag: diag,
+	})
+}
 
+func modelscopeWithBalance(ctx context.Context, cookieHeader string, res AdapterResult) AdapterResult {
 	if balance, ok := modelscopeBalance(ctx, cookieHeader); ok {
-		diag["balance"] = balance
-		return AdapterResult{Result: result, Report: report, Credits: credits, Balance: intPtr(balance), Diag: diag}
+		res.Diag["balance"] = balance
+		res.Balance = intPtr(balance)
 	}
-	return AdapterResult{Result: result, Report: report, Credits: credits, Diag: diag}
+	return res
 }
 
 func modelscopeGet(ctx context.Context, path, cookieHeader string) (httpJSONResponse, error) {
@@ -193,10 +228,9 @@ func modelscopeData(body map[string]any) map[string]any {
 }
 
 type modelscopeTx struct {
-	key    string
-	rule   string
-	kind   string
-	amount int
+	date   string // gmt_created value, e.g. "2026-09-15"
+	rule   string // rule_key, lower-cased
+	amount int    // total_amount
 }
 
 func modelscopeTransactions(ctx context.Context, cookieHeader string) ([]modelscopeTx, error) {
@@ -222,10 +256,9 @@ func modelscopeTransactions(ctx context.Context, cookieHeader string) ([]modelsc
 			continue
 		}
 		out = append(out, modelscopeTx{
-			key:    modelscopeTxKey(m),
+			date:   strings.TrimSpace(firstNonEmptyString(asString(m["gmt_created"]), asString(m["gmt_create"]), asString(m["created_at"]), asString(m["createdAt"]))),
 			rule:   strings.ToLower(firstNonEmptyString(asString(m["rule_key"]), asString(m["ruleKey"]), asString(m["rule"]))),
-			kind:   strings.ToUpper(firstNonEmptyString(asString(m["type"]), asString(m["tx_type"]), asString(m["txType"]))),
-			amount: firstInt(m, "amount", "credits", "points", "score", "value", "change", "delta"),
+			amount: firstInt(m, "total_amount", "amount", "credits", "points", "score", "value", "change", "delta"),
 		})
 	}
 	return out, nil
@@ -240,55 +273,21 @@ func modelscopeList(data map[string]any) []any {
 	return nil
 }
 
-func modelscopeTxKey(m map[string]any) string {
-	for _, key := range []string{"id", "transaction_id", "transactionId", "tx_id", "txId"} {
-		if s := asString(m[key]); s != "" {
-			return s
-		}
-	}
-	return fmt.Sprintf("%s|%s|%s|%d",
-		firstNonEmptyString(asString(m["rule_key"]), asString(m["ruleKey"]), asString(m["rule"])),
-		firstNonEmptyString(asString(m["gmt_create"]), asString(m["created_at"]), asString(m["createdAt"]), asString(m["create_time"])),
-		firstNonEmptyString(asString(m["type"]), asString(m["tx_type"])),
-		firstInt(m, "amount", "credits", "points", "score", "value", "change", "delta"),
-	)
-}
-
-func modelscopeHasNewDaily(before, after []modelscopeTx) bool {
-	seen := map[string]bool{}
-	for _, tx := range before {
-		seen[tx.key] = true
-	}
-	for _, tx := range after {
-		if tx.rule == "daily_active" && !seen[tx.key] {
-			return true
-		}
-	}
-	return false
-}
-
-// modelscopeNewEarn sums the rewards issued after the baseline snapshot.
-// Only earning entries are counted, so a spend entry cannot hide the award.
-func modelscopeNewEarn(before, after []modelscopeTx) (int, bool) {
-	seen := map[string]bool{}
-	for _, tx := range before {
-		seen[tx.key] = true
-	}
+// modelscopeTodayGrant sums total_amount of today's daily-grant rows.
+func modelscopeTodayGrant(rows []modelscopeTx, today string) int {
 	total := 0
-	found := false
-	for _, tx := range after {
-		if seen[tx.key] {
+	for _, r := range rows {
+		if r.rule == "" || !modelscopeDailyRules[r.rule] {
 			continue
 		}
-		if tx.kind != "EARN" && tx.rule != "daily_active" && tx.rule != "aliyun_bindlogin" {
+		if !strings.HasPrefix(r.date, today) {
 			continue
 		}
-		found = true
-		if tx.amount > 0 {
-			total += tx.amount
+		if r.amount > 0 {
+			total += r.amount
 		}
 	}
-	return total, found
+	return total
 }
 
 func modelscopeBalance(ctx context.Context, cookieHeader string) (int, bool) {
@@ -312,7 +311,7 @@ func modelscopeBalanceValue(body map[string]any) (int, bool) {
 			return int(i), true
 		}
 	case map[string]any:
-		for _, key := range []string{"balance", "total", "totalBalance", "total_balance", "remaining", "amount", "credits", "magicubes"} {
+		for _, key := range []string{"available_balance", "total_balance", "balance", "total", "totalBalance", "remaining", "amount", "credits", "magicubes"} {
 			if n, ok := asInt(v[key]); ok {
 				return n, true
 			}

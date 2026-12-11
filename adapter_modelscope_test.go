@@ -26,17 +26,20 @@ func TestModelscopeLoggedIn(t *testing.T) {
 	}
 }
 
-func TestModelscopeNewEarn(t *testing.T) {
-	before := []modelscopeTx{{key: "a", rule: "daily_active", kind: "EARN", amount: 200}}
-	after := append(append([]modelscopeTx{}, before...), modelscopeTx{key: "b", rule: "daily_active", kind: "EARN", amount: 200})
-	if !modelscopeHasNewDaily(before, after) {
-		t.Fatal("a new daily_active entry must be detected")
+func TestModelscopeTodayGrant(t *testing.T) {
+	today := beijingDay()
+	rows := []modelscopeTx{
+		{date: today, rule: "daily_active", amount: 200},
+		{date: today, rule: "aliyun_bindlogin", amount: 50},
+		{date: today, rule: "expire", amount: 200},              // not a daily rule
+		{date: "2026-01-01", rule: "daily_active", amount: 200}, // not today
+		{date: today, rule: "daily_active", amount: 0},
 	}
-	if earned, ok := modelscopeNewEarn(before, after); !ok || earned != 200 {
-		t.Fatalf("earned = %d, %v; want 200, true", earned, ok)
+	if got := modelscopeTodayGrant(rows, today); got != 250 {
+		t.Fatalf("today grant = %d; want 250 (200 daily + 50 aliyun)", got)
 	}
-	if modelscopeHasNewDaily(after, after) {
-		t.Fatal("no new entry must not be reported as a claim")
+	if got := modelscopeTodayGrant(rows, "1999-01-01"); got != 0 {
+		t.Fatalf("grant for an empty day = %d; want 0", got)
 	}
 }
 

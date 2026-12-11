@@ -191,23 +191,36 @@ func (s *SigninService) Run(id string) (SigninRecord, error) {
 	return rec, nil
 }
 
-// RunAll signs in every enabled account. One failure does not stop the
-// rest; at most two adapters run at once.
+// RunAll signs in every enabled account that has not already succeeded
+// today. Accounts already signed in (CLAIMED/ALREADY/OK) are skipped so a
+// second "run all" does not redo them. One failure does not stop the rest;
+// at most two adapters run at once.
 func (s *SigninService) RunAll() []SigninRecord {
-	var enabled []Account
+	todayByAccount := TodayRecordsByAccount(s.Today())
+	var pending []Account
+	skipped := 0
 	for _, acc := range s.Store.Accounts() {
-		if acc.Enabled {
-			enabled = append(enabled, acc)
+		if !acc.Enabled {
+			continue
 		}
+		if rec, ok := todayByAccount[acc.ID]; ok && isSuccessResult(rec.Result) {
+			skipped++
+			continue
+		}
+		pending = append(pending, acc)
 	}
-	if len(enabled) == 0 {
-		emitNotify("没有启用中的账号")
+	if len(pending) == 0 {
+		if skipped > 0 {
+			emitNotify("所有启用账号今日都已签到，无需重复运行")
+		} else {
+			emitNotify("没有启用中的账号")
+		}
 		return []SigninRecord{}
 	}
-	results := make([]SigninRecord, len(enabled))
+	results := make([]SigninRecord, len(pending))
 	sem := make(chan struct{}, 2)
 	var wg sync.WaitGroup
-	for i, acc := range enabled {
+	for i, acc := range pending {
 		wg.Add(1)
 		go func(i int, acc Account) {
 			defer wg.Done()
@@ -220,7 +233,7 @@ func (s *SigninService) RunAll() []SigninRecord {
 		}(i, acc)
 	}
 	wg.Wait()
-	emitNotify(fmt.Sprintf("运行全部完成：%d 个账号", len(enabled)))
+	emitNotify(fmt.Sprintf("运行全部完成：签到 %d 个账号（跳过 %d 个已签到）", len(pending), skipped))
 	return results
 }
 
