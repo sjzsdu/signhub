@@ -35,8 +35,9 @@ func main() {
 	}
 
 	accounts := &AccountService{Store: store}
+	contacts := &ContactService{Store: store}
 	signin := &SigninService{Store: store}
-	mygo.Bind(accounts, signin, &MetaService{})
+	mygo.Bind(accounts, contacts, signin, &MetaService{})
 
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
 

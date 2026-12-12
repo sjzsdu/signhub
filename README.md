@@ -27,6 +27,7 @@ SignHub 是一个用 [MyGo](https://github.com/egoist/mygo)（纯 Go + 系统 We
 - **账号接入向导**：弹窗选择平台 → 按提示登录 → 自动捕获登录态，全程不需要你去找文件。
 - **多种登录机制**统一在一套账号模型下（见下表）。
 - **卡片 / 列表双视图**：默认用卡片视图展示积分资产，也可切回紧凑列表；顶部按平台筛选，只看想看的账号。
+- **身份簿**：本地维护常用的手机号 / 邮箱，创建账号时直接选择并自动生成别名；同一身份可关联多个平台账号，看板支持按身份筛选。
 - **手动与定时签到**：随时点"立即签到"，或设一个每日时间自动跑全部启用账号（默认 09:00）。定时触发按「到点或已过点」判断，应用开得晚了也不会漏签当天。
 - **未开放自动重试**：首轮跑完后，对结果为 `INACTIVE / NETWORK / ERROR / PENDING` 的账号每 30 分钟自动重跑，直到成功或 23:30 截止；`NO_AUTH / NO_SESSION` 这类凭据问题不重试，避免无意义地反复打平台。
 - **失败可归因**：结果码带中文语义（签到成功 / 今日已签到 / 今日待签到 / 活动未开放 / 登录态失效 / 未连接 / 网络异常 / 签到失败），行内直接显示原因，详情面板展开 adapter 返回的完整诊断 JSON。
@@ -89,8 +90,9 @@ adapter_doubao.go / adapter_webcheckin.go（内置隐藏 WebView 执行页面 JS
 
 ```
 main.go            应用入口：绑定服务、建窗口、起调度、托盘菜单
-models.go          平台注册表与 Account / SigninRecord 数据模型
+models.go          平台注册表与 Account / Contact / SigninRecord 数据模型
 services.go        AccountService 与 SigninService（暴露给前端的 IPC 方法）
+contacts.go        ContactService：本地身份簿的增删改查与账号关联
 appinfo.go         MetaService 与版本身份：tag → 注入 → 界面
 credentials.go     各平台登录态的捕获、导入与校验
 adapter.go         平台分发与 adapter 结果类型
@@ -161,7 +163,8 @@ Release 流水线会先断言 `git describe --tags --dirty` 等于触发发布�
 
 ## 数据与安全
 
-- 账号、签到记录、设置存在用户数据目录：Linux 下生产构建为 `~/.local/share/signhub`，开发构建为 `~/.local/share/signhub-dev`。
+- 账号、身份簿、签到记录、设置存在用户数据目录：Linux 下生产构建为 `~/.local/share/signhub`，开发构建为 `~/.local/share/signhub-dev`。
+- 身份簿只保存在本机 `contacts.json`，界面展示手机号 / 邮箱时自动脱敏；删除身份不会删除账号，只会解除关联。
 - 每个账号的登录态单独放在 `accounts/<账号ID>/` 下，文件权限固定 **0600**、目录 **0700**，账号之间互不读取。
 - **凭据不出本机**：签到请求直连平台官方端点，不经过任何第三方服务器；日志与界面输出都不会打印 cookie / token 明文，账号身份落库前按手机号 / 邮箱脱敏。
 - 仓库不包含任何真实凭据。集成测试需要真实登录态，默认 **skip**，只有显式设 `SIGNHUB_IT=1` 才会打平台接口：

@@ -40,6 +40,19 @@
   box-sizing: border-box;
 }
 
+/* Keep the scrollbar gutter reserved even when switching to a shorter view
+   (cards -> table), otherwise the viewport width changes and the toolbar
+   shifts horizontally. */
+html {
+  scrollbar-gutter: stable;
+}
+
+@supports not (scrollbar-gutter: stable) {
+  html {
+    overflow-y: scroll;
+  }
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -279,6 +292,34 @@ tbody tr:last-child td {
   font-weight: 400;
 }
 
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.name-row .acc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-chip {
+  flex: none;
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
 .pill {
   display: inline-block;
   padding: 0.2rem 0.55rem;
@@ -368,6 +409,15 @@ tbody tr:last-child td {
 .meta b {
   color: var(--fg);
   font-weight: 600;
+}
+
+.contact-select {
+  padding: 0.2rem 0.45rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 0.8rem;
+  max-width: 100%;
 }
 
 .report {
@@ -509,6 +559,21 @@ pre.diag {
 .filter-chip.active span {
   background: var(--accent);
   color: #fff;
+}
+
+.filter-select {
+  padding: 0.36rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.82rem;
+  max-width: 14rem;
+}
+
+.filter-select:hover {
+  border-color: var(--accent);
+  color: var(--fg);
 }
 
 .cards {
@@ -751,6 +816,80 @@ pre.diag {
   line-height: 1.5;
 }
 
+.contacts-modal {
+  width: min(720px, 100%);
+  max-height: min(84vh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+
+.contact-form {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr auto;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.contact-form input {
+  min-width: 0;
+}
+
+.contact-form button {
+  white-space: nowrap;
+}
+
+.contact-list {
+  margin: 0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  min-height: 0;
+}
+
+.contact-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.contact-list li:first-child {
+  border-top: none;
+}
+
+.contact-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.contact-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-channels {
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-count {
+  flex: none;
+  font-size: 0.75rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: var(--idle-bg);
+  color: var(--idle-fg);
+}
+
 .field {
   display: grid;
   gap: 0.35rem;
@@ -760,6 +899,21 @@ pre.diag {
 
 .field input {
   width: 100%;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-row button {
+  flex: none;
 }
 
 .login-source {
@@ -884,6 +1038,18 @@ details.diag-box summary {
 
   .platform-cards {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .contact-form {
+    grid-template-columns: 1fr;
+  }
+
+  .contact-list li {
+    flex-wrap: wrap;
+  }
+
+  .contact-info {
+    flex-basis: 100%;
   }
 
   .history-list li {

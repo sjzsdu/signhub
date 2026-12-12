@@ -17,6 +17,7 @@
       </div>
       <div class="topbar-actions">
         <label class="time">每日 <input id="dailyTime" type="time" /></label>
+        <button id="contactsBtn">身份簿</button>
         <button id="runAll" class="primary">运行全部</button>
         <button id="addBtn" class="primary">+ 添加账号</button>
       </div>
@@ -48,7 +49,7 @@
       </section>
 
       <section id="board" class="board-region" hidden>
-        <div id="filters" class="filters" role="group" aria-label="按平台筛选"></div>
+        <div id="filters" class="filters" role="group" aria-label="筛选账号"></div>
 
         <div id="cards" class="cards"></div>
 
@@ -91,6 +92,13 @@
         <p class="subtle">选择平台后，SignHub 会引导你完成一次登录，并自动保存登录态。</p>
         <div id="platformCards" class="platform-cards"></div>
         <label class="field">
+          <span>关联身份（可选）</span>
+          <div class="field-row">
+            <select id="accContact"></select>
+            <button type="button" id="manageContacts" class="small">管理身份</button>
+          </div>
+        </label>
+        <label class="field">
           <span>账号别名（不填则连接后自动获取）</span>
           <input id="accName" placeholder="例如：主号 / 小号 b" autocomplete="off" />
         </label>
@@ -111,6 +119,32 @@
         <div class="modal-actions">
           <button id="cancelAdd">取消</button>
           <button id="confirmAdd" class="primary" disabled>添加并连接</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="contactsModal" class="modal-backdrop" hidden>
+      <div class="modal contacts-modal" role="dialog" aria-modal="true" aria-labelledby="contactsTitle">
+        <div class="modal-head">
+          <h2 id="contactsTitle">身份簿</h2>
+          <button id="closeContacts" class="icon-btn" aria-label="关闭">×</button>
+        </div>
+        <p class="subtle">保存常用的手机号或邮箱，创建账号时可以直接选择，之后也能按身份筛选。</p>
+
+        <div class="contact-form">
+          <input id="contactName" placeholder="标签，如：主号" autocomplete="off" />
+          <input id="contactPhone" placeholder="手机号（可选）" autocomplete="off" inputmode="tel" />
+          <input id="contactEmail" placeholder="邮箱（可选）" autocomplete="off" inputmode="email" />
+          <button id="saveContact" class="primary">添加身份</button>
+        </div>
+        <p id="contactFormHint" class="hint">手机号和邮箱至少填写一项。</p>
+
+        <p id="contactEmpty" class="empty" hidden>还没有身份记录，先添加一个吧。</p>
+        <ul id="contactList" class="contact-list"></ul>
+
+        <div class="modal-actions">
+          <button id="cancelContactEdit" hidden>取消编辑</button>
+          <button id="closeContactsBtn">完成</button>
         </div>
       </div>
     </div>

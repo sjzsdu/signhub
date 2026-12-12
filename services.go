@@ -71,9 +71,20 @@ func (a *AccountService) Platforms() []PlatformInfo {
 	return Platforms
 }
 
-// Create adds an account. Call Connect to obtain its login state.
-func (a *AccountService) Create(name, platform string) (Account, error) {
-	acc, err := a.Store.Add(name, platform)
+// Create adds an account, optionally linked to a local contact identity.
+// Call Connect to obtain its login state.
+func (a *AccountService) Create(name, platform, contactID string) (Account, error) {
+	name = strings.TrimSpace(name)
+	if contactID != "" {
+		contact, ok := a.Store.GetContact(contactID)
+		if !ok {
+			return Account{}, errors.New("关联身份不存在")
+		}
+		if name == "" {
+			name = platformName(platform) + "-" + contactLabel(contact)
+		}
+	}
+	acc, err := a.Store.Add(name, platform, contactID)
 	if err != nil {
 		return Account{}, err
 	}

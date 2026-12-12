@@ -17,11 +17,11 @@ func newTestStore(t *testing.T) *Store {
 
 func TestStoreCredentialPermissionsAndIsolation(t *testing.T) {
 	s := newTestStore(t)
-	a, err := s.Add("a", PlatformDoubao)
+	a, err := s.Add("a", PlatformDoubao, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.Add("b", PlatformDoubao)
+	b, err := s.Add("b", PlatformDoubao, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestStoreRecordsAndSettings(t *testing.T) {
 
 func TestStoreEarnedCreditsAccumulate(t *testing.T) {
 	s := newTestStore(t)
-	acc, err := s.Add("a", PlatformDoubao)
+	acc, err := s.Add("a", PlatformDoubao, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,7 @@ func TestRunAllIsolation(t *testing.T) {
 		{"broken", PlatformTrae, ""},
 	}
 	for _, sd := range seeds {
-		acc, err := s.Add(sd.name, sd.platform)
+		acc, err := s.Add(sd.name, sd.platform, "")
 		if err != nil {
 			t.Fatal(err)
 		}

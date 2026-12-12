@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +16,14 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// Store persists accounts, sign-in records and settings as JSON files in
-// the per-user data directory. Credential files are stored per account
-// under accounts/<id>/ with mode 0600.
+// Store persists accounts, contacts, sign-in records and settings as JSON
+// files in the per-user data directory. Credential files are stored per
+// account under accounts/<id>/ with mode 0600.
 type Store struct {
 	mu       sync.Mutex
 	dir      string
 	accounts []Account
+	contacts []Contact
 	records  []SigninRecord
 	settings Settings
 }
@@ -37,6 +39,9 @@ func OpenStore() (*Store, error) {
 	}
 	s := &Store{dir: dir, settings: Settings{DailyTime: "09:00"}}
 	if err := readJSON(filepath.Join(dir, "accounts.json"), &s.accounts); err != nil {
+		return nil, err
+	}
+	if err := readJSON(filepath.Join(dir, "contacts.json"), &s.contacts); err != nil {
 		return nil, err
 	}
 	if err := readJSON(filepath.Join(dir, "records.json"), &s.records); err != nil {
@@ -121,6 +126,10 @@ func (s *Store) saveAccountsLocked() error {
 	return writeJSON(filepath.Join(s.dir, "accounts.json"), s.accounts)
 }
 
+func (s *Store) saveContactsLocked() error {
+	return writeJSON(filepath.Join(s.dir, "contacts.json"), s.contacts)
+}
+
 func (s *Store) saveRecordsLocked() error {
 	return writeJSON(filepath.Join(s.dir, "records.json"), s.records)
 }
@@ -151,7 +160,7 @@ func (s *Store) Get(id string) (Account, bool) {
 }
 
 // Add creates an account with a unique id derived from its name.
-func (s *Store) Add(name, platform string) (Account, error) {
+func (s *Store) Add(name, platform, contactID string) (Account, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Account{}, errors.New("账号别名不能为空")
@@ -161,6 +170,11 @@ func (s *Store) Add(name, platform string) (Account, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if contactID != "" {
+		if _, ok := s.getContactLocked(contactID); !ok {
+			return Account{}, errors.New("关联身份不存在")
+		}
+	}
 	id := uniqueID(s.accounts, slugify(name))
 	now := time.Now().Format(time.RFC3339)
 	acc := Account{
@@ -168,6 +182,7 @@ func (s *Store) Add(name, platform string) (Account, error) {
 		Name:           name,
 		Platform:       platform,
 		Enabled:        true,
+		ContactID:      contactID,
 		CredentialFile: filepath.Join("accounts", id, credentialName(platform)),
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -292,6 +307,202 @@ func (s *Store) CredentialPath(acc Account) string {
 // BackupDir returns where imported credential backups are written.
 func (s *Store) BackupDir() string {
 	return filepath.Join(s.dir, "backups")
+}
+
+// Contacts returns a copy of all contacts.
+func (s *Store) Contacts() []Contact {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Contact, len(s.contacts))
+	copy(out, s.contacts)
+	return out
+}
+
+// GetContact returns the contact with id.
+func (s *Store) GetContact(id string) (Contact, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getContactLocked(id)
+}
+
+func (s *Store) getContactLocked(id string) (Contact, bool) {
+	for _, c := range s.contacts {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return Contact{}, false
+}
+
+// AddContact creates a contact. At least one of phone or email is required.
+func (s *Store) AddContact(name, phone, email string) (Contact, error) {
+	name, phone, email, err := normalizeContact(name, phone, email)
+	if err != nil {
+		return Contact{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.duplicateContactLocked(phone, email, "") {
+		return Contact{}, errors.New("该手机号或邮箱已经在身份簿中")
+	}
+	now := time.Now().Format(time.RFC3339)
+	c := Contact{
+		ID:        uniqueContactID(s.contacts, slugify(name)),
+		Name:      name,
+		Phone:     phone,
+		Email:     email,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	s.contacts = append(s.contacts, c)
+	if err := s.saveContactsLocked(); err != nil {
+		s.contacts = s.contacts[:len(s.contacts)-1]
+		return Contact{}, err
+	}
+	return c, nil
+}
+
+// UpdateContact replaces a contact's editable fields.
+func (s *Store) UpdateContact(id, name, phone, email string) (Contact, error) {
+	name, phone, email, err := normalizeContact(name, phone, email)
+	if err != nil {
+		return Contact{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := -1
+	for i := range s.contacts {
+		if s.contacts[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Contact{}, errors.New("身份不存在")
+	}
+	if s.duplicateContactLocked(phone, email, id) {
+		return Contact{}, errors.New("该手机号或邮箱已经在身份簿中")
+	}
+	old := s.contacts[idx]
+	c := old
+	c.Name = name
+	c.Phone = phone
+	c.Email = email
+	c.UpdatedAt = time.Now().Format(time.RFC3339)
+	s.contacts[idx] = c
+	if err := s.saveContactsLocked(); err != nil {
+		s.contacts[idx] = old
+		return Contact{}, err
+	}
+	return c, nil
+}
+
+// RemoveContact deletes a contact and clears its references on accounts.
+// The accounts themselves are kept.
+func (s *Store) RemoveContact(id string) ([]Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := -1
+	for i := range s.contacts {
+		if s.contacts[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, errors.New("身份不存在")
+	}
+	s.contacts = append(s.contacts[:idx], s.contacts[idx+1:]...)
+	now := time.Now().Format(time.RFC3339)
+	var updated []Account
+	for i := range s.accounts {
+		if s.accounts[i].ContactID != id {
+			continue
+		}
+		s.accounts[i].ContactID = ""
+		s.accounts[i].UpdatedAt = now
+		updated = append(updated, s.accounts[i])
+	}
+	if err := s.saveContactsLocked(); err != nil {
+		return nil, err
+	}
+	if len(updated) > 0 {
+		if err := s.saveAccountsLocked(); err != nil {
+			return updated, err
+		}
+	}
+	return updated, nil
+}
+
+func (s *Store) duplicateContactLocked(phone, email, exceptID string) bool {
+	phoneDigits := normalizePhoneDigits(phone)
+	for _, c := range s.contacts {
+		if c.ID == exceptID {
+			continue
+		}
+		if phoneDigits != "" && normalizePhoneDigits(c.Phone) == phoneDigits {
+			return true
+		}
+		if email != "" && strings.EqualFold(c.Email, email) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeContact(name, phone, email string) (string, string, string, error) {
+	name = strings.TrimSpace(name)
+	phone = strings.TrimSpace(phone)
+	email = strings.TrimSpace(email)
+	if phone == "" && email == "" {
+		return "", "", "", errors.New("请至少填写手机号或邮箱")
+	}
+	if phone != "" {
+		digits := normalizePhoneDigits(phone)
+		if len(digits) < 5 || len(digits) > 20 {
+			return "", "", "", errors.New("手机号格式不正确")
+		}
+	}
+	if email != "" {
+		addr, err := mail.ParseAddress(email)
+		if err != nil || !strings.EqualFold(addr.Address, email) {
+			return "", "", "", errors.New("邮箱格式不正确")
+		}
+	}
+	return name, phone, email, nil
+}
+
+func normalizePhoneDigits(phone string) string {
+	var b strings.Builder
+	for _, r := range phone {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func uniqueContactID(contacts []Contact, base string) string {
+	taken := func(id string) bool {
+		for _, c := range contacts {
+			if c.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if base == "" {
+		base = "contact"
+	}
+	if !taken(base) {
+		return base
+	}
+	for i := 2; ; i++ {
+		id := fmt.Sprintf("%s-%d", base, i)
+		if !taken(id) {
+			return id
+		}
+	}
 }
 
 func credentialName(platform string) string {

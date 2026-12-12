@@ -18,6 +18,11 @@ export interface Account {
   credentialFile: string;
   lastError: string;
   /**
+   * ContactID links the account to a locally maintained identity (phone /
+   * email) so the user can group accounts and skip re-entering contact data.
+   */
+  contactId: string;
+  /**
    * DisplayName and Identifier are resolved from the platform credential
    * when the platform exposes them (MiniMax). Name stays the
    * user-editable alias and is the fallback.
@@ -57,6 +62,20 @@ export interface AppInfo {
    * 同样的拼接规则而导致两处漂移。
    */
   label: string;
+}
+
+/**
+ * Contact is a locally maintained phone/email identity. Accounts reference
+ * one contact so the same person can span multiple platforms. At least one
+ * of Phone or Email is required.
+ */
+export interface Contact {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** PlatformInfo describes a platform shown in the "add account" picker. */
@@ -102,8 +121,11 @@ export const AccountService = {
    * login state and always starts a fresh authorization.
    */
   connectFresh: bind<[string], string>("AccountService.ConnectFresh", (id: string) => [id]),
-  /** Create adds an account. Call Connect to obtain its login state. */
-  create: bind<[string, string], Account>("AccountService.Create", (name: string, platform: string) => [name, platform]),
+  /**
+   * Create adds an account, optionally linked to a local contact identity.
+   * Call Connect to obtain its login state.
+   */
+  create: bind<[string, string, string], Account>("AccountService.Create", (name: string, platform: string, contactID: string) => [name, platform, contactID]),
   /** Delete removes an account and its credentials. */
   delete: bind<[string], void>("AccountService.Delete", (id: string) => [id]),
   /** GetSettings returns the persisted preferences. */
@@ -119,6 +141,8 @@ export const AccountService = {
   platforms: bind<[], PlatformInfo[]>("AccountService.Platforms", () => []),
   /** RefreshProfile re-reads nickname/phone/email from the platform. */
   refreshProfile: bind<[string], Account>("AccountService.RefreshProfile", (id: string) => [id]),
+  /** SetContact links an account to a contact. An empty contactID clears it. */
+  setContact: bind<[string, string], Account>("AccountService.SetContact", (id: string, contactID: string) => [id, contactID]),
   /** SetDailyTime stores the daily run time in HH:MM. */
   setDailyTime: bind<[string], Settings>("AccountService.SetDailyTime", (value: string) => [value]),
   /** SetEnabled toggles whether the account takes part in scheduled runs. */
@@ -128,6 +152,24 @@ export const AccountService = {
    * name when the platform does not expose a profile.
    */
   updateAlias: bind<[string, string], Account>("AccountService.UpdateAlias", (id: string, alias: string) => [id, alias]),
+} as const;
+
+/**
+ * ContactService manages the local identity book: phone / email records that
+ * can be shared by accounts across platforms.
+ */
+export const ContactService = {
+  /** Create adds a contact. At least one of phone or email is required. */
+  create: bind<[string, string, string], Contact>("ContactService.Create", (name: string, phone: string, email: string) => [name, phone, email]),
+  /**
+   * Delete removes a contact while keeping its accounts; their ContactID is
+   * cleared.
+   */
+  delete: bind<[string], void>("ContactService.Delete", (id: string) => [id]),
+  /** List returns all contacts. */
+  list: bind<[], Contact[]>("ContactService.List", () => []),
+  /** Update changes a contact's label, phone or email. */
+  update: bind<[string, string, string, string], Contact>("ContactService.Update", (id: string, name: string, phone: string, email: string) => [id, name, phone, email]),
 } as const;
 
 /** SigninService runs sign-in adapters and keeps the history. */

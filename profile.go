@@ -107,6 +107,9 @@ func maskPhone(phone string) string {
 	if len(digits) < 7 {
 		return ""
 	}
+	if len(digits) > 11 {
+		digits = digits[len(digits)-11:]
+	}
 	return digits[:3] + "****" + digits[len(digits)-4:]
 }
 

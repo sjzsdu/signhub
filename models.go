@@ -41,6 +41,9 @@ type Account struct {
 	NeedsRenewal   bool   `json:"needsRenewal"`
 	CredentialFile string `json:"credentialFile"`
 	LastError      string `json:"lastError"`
+	// ContactID links the account to a locally maintained identity (phone /
+	// email) so the user can group accounts and skip re-entering contact data.
+	ContactID string `json:"contactId"`
 	// DisplayName and Identifier are resolved from the platform credential
 	// when the platform exposes them (MiniMax). Name stays the
 	// user-editable alias and is the fallback.
@@ -54,6 +57,18 @@ type Account struct {
 	ProfileUpdatedAt string `json:"profileUpdatedAt"`
 	CreatedAt        string `json:"createdAt"`
 	UpdatedAt        string `json:"updatedAt"`
+}
+
+// Contact is a locally maintained phone/email identity. Accounts reference
+// one contact so the same person can span multiple platforms. At least one
+// of Phone or Email is required.
+type Contact struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Phone     string `json:"phone"`
+	Email     string `json:"email"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 // SigninRecord is one sign-in attempt for an account.

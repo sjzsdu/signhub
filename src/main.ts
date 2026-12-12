@@ -1,9 +1,10 @@
-import { AccountService, MetaService, SigninService, events } from "./mygo";
-import type { Account, PlatformInfo, SigninRecord } from "./mygo";
+import { AccountService, ContactService, MetaService, SigninService, events } from "./mygo";
+import type { Account, Contact, PlatformInfo, SigninRecord } from "./mygo";
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
 let accounts: Account[] = [];
+let contacts: Contact[] = [];
 let platforms: PlatformInfo[] = [];
 let todayByAccount = new Map<string, SigninRecord>();
 let history: SigninRecord[] = [];
@@ -11,9 +12,13 @@ let selected: string | null = null;
 let runningAll = false;
 let busyIds = new Set<string>();
 let modalPlatform: string | null = null;
+let modalContactId = "";
 let minimaxLoginSource: "auto" | "file" = "auto";
 let currentDay = localDay();
 let platformFilter = "";
+let contactFilter = "";
+let editingContactId: string | null = null;
+let aliasTouched = false;
 type ViewMode = "cards" | "table";
 let viewMode: ViewMode = readViewMode();
 
@@ -107,6 +112,47 @@ function subOf(acc: Account): string {
   return parts.join(" · ");
 }
 
+function maskPhone(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length < 7) return "";
+  const d = digits.length > 11 ? digits.slice(-11) : digits;
+  return `${d.slice(0, 3)}****${d.slice(-4)}`;
+}
+
+function maskEmail(value: string): string {
+  const email = value.trim();
+  const at = email.lastIndexOf("@");
+  if (at <= 0) return "";
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  if (local.length <= 2) return `**@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+function contactChannels(contact: Contact): string {
+  return [maskPhone(contact.phone), maskEmail(contact.email)].filter(Boolean).join(" · ");
+}
+
+function contactLabel(contact: Contact): string {
+  return contact.name.trim() || maskPhone(contact.phone) || maskEmail(contact.email) || "未命名身份";
+}
+
+function contactTitle(contact: Contact): string {
+  const label = contactLabel(contact);
+  const channels = contactChannels(contact);
+  return channels && channels !== label ? `${label} · ${channels}` : label;
+}
+
+function contactOf(acc: Account): Contact | undefined {
+  if (!acc.contactId) return undefined;
+  return contacts.find((c) => c.id === acc.contactId);
+}
+
+function contactChip(acc: Account): string {
+  const contact = contactOf(acc);
+  return contact ? `<span class="contact-chip">${escapeHtml(contactLabel(contact))}</span>` : "";
+}
+
 function pill(status: Status): string {
   return `<span class="pill ${status.kind}">${status.label}</span>`;
 }
@@ -143,15 +189,24 @@ function toast(message: string, ms = 4500): void {
 
 async function load(): Promise<void> {
   currentDay = localDay();
-  accounts = await AccountService.list();
-  const today = await SigninService.today();
-  history = await SigninService.history(30);
+  const [accountList, today, historyRecords, contactList] = await Promise.all([
+    AccountService.list(),
+    SigninService.today(),
+    SigninService.history(30),
+    ContactService.list(),
+  ]);
+  accounts = accountList;
+  history = historyRecords;
+  contacts = contactList;
   todayByAccount = new Map();
   for (const rec of today) {
     if (!todayByAccount.has(rec.accountId)) todayByAccount.set(rec.accountId, rec);
   }
   if (selected && !accounts.some((a) => a.id === selected)) selected = null;
   if (platformFilter && !accounts.some((a) => a.platform === platformFilter)) platformFilter = "";
+  if (contactFilter && contactFilter !== "__none__" && !contacts.some((c) => c.id === contactFilter)) {
+    contactFilter = "";
+  }
   render();
 }
 
@@ -170,7 +225,12 @@ function render(): void {
 
   renderFilters();
 
-  const visible = platformFilter ? accounts.filter((a) => a.platform === platformFilter) : accounts;
+  const visible = accounts.filter((a) => {
+    if (platformFilter && a.platform !== platformFilter) return false;
+    if (!contactFilter) return true;
+    if (contactFilter === "__none__") return !a.contactId;
+    return a.contactId === contactFilter;
+  });
 
   $("#cards").innerHTML = visible.map((acc) => renderCard(acc)).join("");
   $("#rows").innerHTML = visible.map((acc) => renderRow(acc)).join("");
@@ -209,7 +269,19 @@ function renderFilters(): void {
         ${escapeHtml(name)}<span>${counts.get(platform) ?? 0}</span>
       </button>`);
   }
-  $("#filters").innerHTML = chips.join("");
+
+  const contactOptions = [
+    `<option value="" ${contactFilter === "" ? "selected" : ""}>所有身份</option>`,
+    `<option value="__none__" ${contactFilter === "__none__" ? "selected" : ""}>未关联身份</option>`,
+    ...contacts.map(
+      (c) => `<option value="${escapeHtml(c.id)}" ${contactFilter === c.id ? "selected" : ""}>${escapeHtml(
+        contactTitle(c),
+      )}</option>`,
+    ),
+  ];
+  $("#filters").innerHTML =
+    chips.join("") +
+    `<select class="filter-select" data-contact-filter aria-label="按身份筛选">${contactOptions.join("")}</select>`;
 }
 
 interface CardData {
@@ -248,7 +320,10 @@ function renderCard(acc: Account): string {
         </div>
       </div>
       <div class="card-identity">
-        <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
+        <div class="name-row">
+          <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
+          ${contactChip(acc)}
+        </div>
         <span class="acc-sub">${escapeHtml(subOf(acc))}</span>
       </div>
       <dl class="card-stats">
@@ -269,7 +344,10 @@ function renderRow(acc: Account): string {
   return `
     <tr data-id="${escapeHtml(acc.id)}" class="${acc.id === selected ? "selected" : ""}">
       <td>
-        <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
+        <div class="name-row">
+          <span class="acc-name">${escapeHtml(labelOf(acc))}</span>
+          ${contactChip(acc)}
+        </div>
         <span class="acc-sub">${escapeHtml(subOf(acc))}</span>
       </td>
       <td>${escapeHtml(PLATFORM_NAMES[acc.platform] ?? acc.platform)}</td>
@@ -302,6 +380,14 @@ function renderDetail(): void {
   const rec = todayByAccount.get(acc.id);
   const status = statusOf(rec);
   const login = loginOf(acc);
+  const contactOptions = contacts
+    .map(
+      (c) =>
+        `<option value="${escapeHtml(c.id)}" ${acc.contactId === c.id ? "selected" : ""}>${escapeHtml(
+          contactTitle(c),
+        )}</option>`,
+    )
+    .join("");
   const records = history.filter((r) => r.accountId === acc.id).slice(0, 6);
   const historyHtml = records
     .map(
@@ -347,6 +433,9 @@ function renderDetail(): void {
     </div>
     <div class="detail-grid">
       <p class="meta">登录态：<b>${login.label}</b></p>
+      <p class="meta">关联身份：<select class="contact-select" data-action="set-contact" data-id="${escapeHtml(
+        acc.id,
+      )}" aria-label="关联身份"><option value="">未关联身份</option>${contactOptions}</select></p>
       <p class="meta">今日状态：<b>${status.label}</b></p>
       <p class="meta">当前积分：<b>${acc.hasBalance ? acc.balance : "—"}</b></p>
       <p class="meta">本次获得：<b>${rec?.hasCredits ? `+${rec.credits}` : "—"}</b></p>
@@ -444,6 +533,16 @@ async function refreshProfile(id: string): Promise<void> {
   }
 }
 
+async function setContact(id: string, contactId: string): Promise<void> {
+  try {
+    await AccountService.setContact(id, contactId);
+    toast("身份关联已更新", 4000);
+    await load();
+  } catch (err) {
+    toast(errorText(err), 8000);
+  }
+}
+
 async function importCredential(id: string): Promise<void> {
   try {
     const msg = await AccountService.importCredential(id);
@@ -482,10 +581,13 @@ function handleAction(action: string, id: string): void {
 
 function openModal(): void {
   modalPlatform = null;
+  modalContactId = "";
+  aliasTouched = false;
   minimaxLoginSource = "auto";
   $<HTMLInputElement>("#accName").value = "";
   $<HTMLInputElement>('input[name="minimaxLoginSource"][value="auto"]').checked = true;
   $("#confirmAdd").setAttribute("disabled", "disabled");
+  renderAccountContactOptions();
   renderPlatformCards();
   updateAddForm();
   $("#addModal").hidden = false;
@@ -521,29 +623,56 @@ function updateAddForm(): void {
   $("#confirmAdd").textContent = isMinimax && minimaxLoginSource === "file" ? "添加并导入" : "添加并连接";
 }
 
+function selectedModalContact(): Contact | undefined {
+  return contacts.find((c) => c.id === modalContactId);
+}
+
+function renderAccountContactOptions(): void {
+  const select = $<HTMLSelectElement>("#accContact");
+  const options = [`<option value="">不关联身份</option>`].concat(
+    contacts.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(contactTitle(c))}</option>`),
+  );
+  select.innerHTML = options.join("");
+  if (modalContactId && !contacts.some((c) => c.id === modalContactId)) modalContactId = "";
+  select.value = modalContactId;
+}
+
+function updateAliasSuggestion(): void {
+  if (aliasTouched) return;
+  const input = $<HTMLInputElement>("#accName");
+  input.value = modalPlatform ? defaultAlias(modalPlatform, selectedModalContact()) : "";
+}
+
 function pickPlatform(id: string): void {
   modalPlatform = id;
   renderPlatformCards();
   updateAddForm();
+  updateAliasSuggestion();
   $("#confirmAdd").removeAttribute("disabled");
 }
 
-function defaultAlias(platform: string): string {
+function defaultAlias(platform: string, contact?: Contact): string {
   const name = PLATFORM_NAMES[platform] ?? platform;
+  if (contact) return `${name}-${contactLabel(contact)}`;
   return `${name}-${accounts.length + 1}`;
 }
 
 async function confirmAdd(): Promise<void> {
   if (!modalPlatform) return;
   const platform = modalPlatform;
+  const contact = selectedModalContact();
   const useCredentialFile = platform === "minimax" && minimaxLoginSource === "file";
   const input = $<HTMLInputElement>("#accName");
-  const alias = input.value.trim() || defaultAlias(platform);
+  const alias = input.value.trim() || defaultAlias(platform, contact);
+  if (contact && accounts.some((a) => a.platform === platform && a.contactId === contact.id)) {
+    const name = PLATFORM_NAMES[platform] ?? platform;
+    if (!window.confirm(`身份「${contactLabel(contact)}」已经关联了一个 ${name} 账号，仍要添加吗？`)) return;
+  }
   const button = $<HTMLButtonElement>("#confirmAdd");
   button.disabled = true;
   button.textContent = useCredentialFile ? "正在导入…" : "正在连接…";
   try {
-    const acc = await AccountService.create(alias, platform);
+    const acc = await AccountService.create(alias, platform, contact?.id ?? "");
     closeModal();
     await load();
     const msg = useCredentialFile
@@ -559,11 +688,140 @@ async function confirmAdd(): Promise<void> {
   }
 }
 
+function openContactsModal(): void {
+  resetContactForm();
+  renderContacts();
+  $("#contactsModal").hidden = false;
+}
+
+function closeContactsModal(): void {
+  $("#contactsModal").hidden = true;
+  resetContactForm();
+}
+
+function resetContactForm(): void {
+  editingContactId = null;
+  $<HTMLInputElement>("#contactName").value = "";
+  $<HTMLInputElement>("#contactPhone").value = "";
+  $<HTMLInputElement>("#contactEmail").value = "";
+  $<HTMLButtonElement>("#saveContact").textContent = "添加身份";
+  $("#cancelContactEdit").hidden = true;
+  $("#contactFormHint").textContent = "手机号和邮箱至少填写一项。";
+}
+
+function renderContacts(): void {
+  const list = $("#contactList");
+  $("#contactEmpty").hidden = contacts.length > 0;
+  list.innerHTML = contacts
+    .map((c) => {
+      const linked = accounts.filter((a) => a.contactId === c.id).length;
+      return `
+        <li data-contact-id="${escapeHtml(c.id)}">
+          <div class="contact-info">
+            <span class="contact-name">${escapeHtml(contactLabel(c))}</span>
+            <span class="contact-channels">${escapeHtml(contactChannels(c) || "未填写联系方式")}</span>
+          </div>
+          <span class="contact-count">${linked ? `${linked} 个账号` : "未关联"}</span>
+          <div class="actions">
+            <button class="small" data-contact-action="edit">编辑</button>
+            <button class="small danger" data-contact-action="delete">删除</button>
+          </div>
+        </li>`;
+    })
+    .join("");
+}
+
+function editContact(id: string): void {
+  const contact = contacts.find((c) => c.id === id);
+  if (!contact) return;
+  editingContactId = id;
+  $<HTMLInputElement>("#contactName").value = contact.name;
+  $<HTMLInputElement>("#contactPhone").value = contact.phone;
+  $<HTMLInputElement>("#contactEmail").value = contact.email;
+  $<HTMLButtonElement>("#saveContact").textContent = "保存修改";
+  $("#cancelContactEdit").hidden = false;
+  $("#contactFormHint").textContent = `正在编辑「${contactLabel(contact)}」。`;
+}
+
+async function saveContact(): Promise<void> {
+  const name = $<HTMLInputElement>("#contactName").value.trim();
+  const phone = $<HTMLInputElement>("#contactPhone").value.trim();
+  const email = $<HTMLInputElement>("#contactEmail").value.trim();
+  const button = $<HTMLButtonElement>("#saveContact");
+  button.disabled = true;
+  try {
+    if (editingContactId) {
+      await ContactService.update(editingContactId, name, phone, email);
+    } else {
+      await ContactService.create(name, phone, email);
+    }
+    await load();
+    renderContacts();
+    renderAccountContactOptions();
+    resetContactForm();
+  } catch (err) {
+    toast(errorText(err), 8000);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deleteContact(id: string): Promise<void> {
+  const contact = contacts.find((c) => c.id === id);
+  if (!contact) return;
+  const linked = accounts.filter((a) => a.contactId === id).length;
+  const suffix = linked ? `关联的 ${linked} 个账号会保留，但不再关联身份。` : "";
+  if (!window.confirm(`删除身份「${contactLabel(contact)}」？${suffix}`)) return;
+  try {
+    await ContactService.delete(id);
+    if (editingContactId === id) resetContactForm();
+    await load();
+    renderContacts();
+    renderAccountContactOptions();
+  } catch (err) {
+    toast(errorText(err), 8000);
+  }
+}
+
 function bindUi(): void {
   $("#addBtn").addEventListener("click", openModal);
   $("#emptyAddBtn").addEventListener("click", openModal);
+  $("#contactsBtn").addEventListener("click", openContactsModal);
+  $("#manageContacts").addEventListener("click", openContactsModal);
   $("#closeModal").addEventListener("click", closeModal);
   $("#cancelAdd").addEventListener("click", closeModal);
+  $("#accContact").addEventListener("change", (event) => {
+    modalContactId = (event.target as HTMLSelectElement).value;
+    updateAliasSuggestion();
+  });
+  $("#accName").addEventListener("input", () => {
+    aliasTouched = true;
+  });
+  $("#closeContacts").addEventListener("click", closeContactsModal);
+  $("#closeContactsBtn").addEventListener("click", closeContactsModal);
+  $("#cancelContactEdit").addEventListener("click", resetContactForm);
+  $("#saveContact").addEventListener("click", () => void saveContact());
+  for (const id of ["#contactName", "#contactPhone", "#contactEmail"]) {
+    $(id).addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      void saveContact();
+    });
+  }
+  $("#contactsModal").addEventListener("click", (event) => {
+    if (event.target === $("#contactsModal")) closeContactsModal();
+  });
+  $("#contactList").addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const item = target.closest<HTMLLIElement>("li[data-contact-id]");
+    const button = target.closest<HTMLButtonElement>("button[data-contact-action]");
+    if (!item?.dataset.contactId || !button?.dataset.contactAction) return;
+    if (button.dataset.contactAction === "edit") {
+      editContact(item.dataset.contactId);
+    } else if (button.dataset.contactAction === "delete") {
+      void deleteContact(item.dataset.contactId);
+    }
+  });
   $("#platformCards").addEventListener("click", (event) => {
     const card = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-platform]");
     if (card?.dataset.platform) pickPlatform(card.dataset.platform);
@@ -627,6 +885,13 @@ function bindUi(): void {
     render();
   });
 
+  $("#filters").addEventListener("change", (event) => {
+    const select = (event.target as HTMLElement).closest<HTMLSelectElement>("select[data-contact-filter]");
+    if (!select) return;
+    contactFilter = select.value;
+    render();
+  });
+
   $("#viewToggle").addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-view]");
     if (!button?.dataset.view) return;
@@ -642,13 +907,28 @@ function bindUi(): void {
     if (event.target === $("#detailModal")) closeDetail();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("#detailModal").hidden) closeDetail();
+    if (event.key !== "Escape") return;
+    if (!$("#contactsModal").hidden) {
+      closeContactsModal();
+      return;
+    }
+    if (!$("#detailModal").hidden) {
+      closeDetail();
+      return;
+    }
+    if (!$("#addModal").hidden) closeModal();
   });
 
   $("#detail").addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
     if (!button?.dataset.action || !button.dataset.id) return;
     handleAction(button.dataset.action, button.dataset.id);
+  });
+
+  $("#detail").addEventListener("change", (event) => {
+    const select = (event.target as HTMLElement).closest<HTMLSelectElement>('select[data-action="set-contact"]');
+    if (!select?.dataset.id) return;
+    void setContact(select.dataset.id, select.value);
   });
 
   $("#runAll").addEventListener("click", async () => {
