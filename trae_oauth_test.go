@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -175,6 +177,24 @@ func TestNewTraeDeviceKeepsSavedIdentity(t *testing.T) {
 	}
 }
 
+func TestEnsureTraeCheckinDeviceID(t *testing.T) {
+	auth := &traeOAuthCred{}
+	if !ensureTraeCheckinDeviceID(auth) {
+		t.Fatal("missing check-in device was not created")
+	}
+	first := auth.CheckinDeviceID
+	if !isTraeDeviceID(first) {
+		t.Fatalf("unexpected check-in device format: %s", first)
+	}
+	if ensureTraeCheckinDeviceID(auth) || auth.CheckinDeviceID != first {
+		t.Fatalf("check-in device identity is not stable: %s", auth.CheckinDeviceID)
+	}
+	// The OAuth device identity must stay untouched.
+	if auth.DeviceID != "" {
+		t.Fatalf("check-in device changed the OAuth identity: %s", auth.DeviceID)
+	}
+}
+
 func TestNewTraeDeviceMigratesDesktopIdentity(t *testing.T) {
 	dir := t.TempDir()
 	desktopPath := filepath.Join(dir, "desktop-storage.json")
@@ -205,6 +225,53 @@ func TestNewTraeDeviceMigratesDesktopIdentity(t *testing.T) {
 	again := newTraeDevice(credPath)
 	if again.ID != migrated.ID || again.MachineID != migrated.MachineID {
 		t.Fatalf("migrated identity was not stable: first=%+v second=%+v", migrated, again)
+	}
+}
+
+func TestTraeSigninDeviceChecks(t *testing.T) {
+	statusBody := map[string]any{}
+	claimBody := map[string]any{}
+	var claimCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/trae/api/v2/ug/checkin_credits/status":
+			_ = json.NewEncoder(w).Encode(statusBody)
+		case "/trae/api/v2/ug/checkin_credits/claim":
+			claimCalls++
+			_ = json.NewEncoder(w).Encode(claimBody)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	run := func() AdapterResult {
+		claimCalls = 0
+		return traeSignin(context.Background(), srv.URL, "token", "aha-0123456789abcdef0123456789abcdef",
+			"CN", "3.4.13", "TRAE_CN", 1, map[string]any{})
+	}
+
+	// The device quota is already used by another account: no claim request.
+	statusBody = map[string]any{"code": 0, "enable": true, "checked_in": false, "did_checked_in": true, "credits": 150}
+	claimBody = map[string]any{"code": 0}
+	if res := run(); res.Result != "DEVICE_LIMIT" || claimCalls != 0 {
+		t.Fatalf("device limit: result=%s claims=%d", res.Result, claimCalls)
+	}
+
+	// 9074 is a deterministic device rejection, so it must not be retried.
+	statusBody = map[string]any{"code": 0, "enable": true, "checked_in": false, "did_checked_in": false, "credits": 100}
+	claimBody = map[string]any{"code": 9074, "message": "当前参与用户太多，请稍后再试"}
+	if res := run(); res.Result != "DEVICE_REJECTED" || claimCalls != 1 {
+		t.Fatalf("device rejected: result=%s claims=%d", res.Result, claimCalls)
+	}
+
+	// A successful claim reports the difference from the pre-claim total.
+	statusBody = map[string]any{"code": 0, "enable": true, "checked_in": false, "did_checked_in": false, "credits": 100}
+	claimBody = map[string]any{"code": 0, "data": map[string]any{"credits": 300}}
+	res := run()
+	if res.Result != "CLAIMED" || res.Earned == nil || *res.Earned != 200 {
+		t.Fatalf("claimed: result=%s earned=%v", res.Result, res.Earned)
 	}
 }
 

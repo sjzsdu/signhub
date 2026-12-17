@@ -214,7 +214,7 @@ func (s *SigninService) RunAll() []SigninRecord {
 		if !acc.Enabled {
 			continue
 		}
-		if rec, ok := todayByAccount[acc.ID]; ok && isSuccessResult(rec.Result) {
+		if rec, ok := todayByAccount[acc.ID]; ok && doneTodayResult(rec.Result) {
 			skipped++
 			continue
 		}
@@ -244,7 +244,7 @@ func (s *SigninService) RunAll() []SigninRecord {
 		}(i, acc)
 	}
 	wg.Wait()
-	emitNotify(fmt.Sprintf("运行全部完成：签到 %d 个账号（跳过 %d 个已签到）", len(pending), skipped))
+	emitNotify(fmt.Sprintf("运行全部完成：签到 %d 个账号（跳过 %d 个今日已完成）", len(pending), skipped))
 	return results
 }
 
@@ -292,8 +292,13 @@ func (s *SigninService) runOne(acc Account) SigninRecord {
 	}
 	if res.Credits != nil {
 		switch acc.Platform {
-		case PlatformTrae, PlatformCodeBuddy:
-			// These adapters report the current total ("当前积分").
+		case PlatformTrae:
+			// Trae reports the current total; the amount earned by this run is
+			// computed by the adapter from the pre-claim status.
+			rec.Balance = *res.Credits
+			rec.HasBalance = true
+		case PlatformCodeBuddy:
+			// CodeBuddy reports the current total ("当前积分").
 			rec.Balance = *res.Credits
 			rec.HasBalance = true
 			if strings.EqualFold(res.Result, "CLAIMED") && acc.HasBalance && *res.Credits > acc.Balance {
@@ -354,6 +359,13 @@ func isSuccessResult(result string) bool {
 		return true
 	}
 	return false
+}
+
+// doneTodayResult reports whether no further run can change today's outcome.
+// DEVICE_LIMIT means another account already used this device's daily quota,
+// which cannot be undone until the next day.
+func doneTodayResult(result string) bool {
+	return isSuccessResult(result) || strings.EqualFold(result, "DEVICE_LIMIT")
 }
 
 // TodayRecordsByAccount indexes today's newest record per account.

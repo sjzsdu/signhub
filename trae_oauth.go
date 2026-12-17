@@ -57,6 +57,10 @@ type traeOAuthCred struct {
 	Region          string `json:"region"`
 	DeviceID        string `json:"deviceId"`
 	MachineID       string `json:"machineId"`
+	// CheckinDeviceID is the independent x-device-id used for daily check-in.
+	// Keeping it apart from DeviceID lets each account own a device slot
+	// without touching the identity used to refresh the OAuth token.
+	CheckinDeviceID string `json:"checkinDeviceId,omitempty"`
 	AppVersion      string `json:"appVersion"`
 	PackageType     string `json:"packageType"`
 	PrivateKeyPEM   string `json:"privateKeyPem"`
@@ -226,6 +230,29 @@ func randomNumericID() string {
 		return randomHex(8)
 	}
 	return fmt.Sprintf("%016d", n.Int64())
+}
+
+// randomTraeDeviceID builds a device identity shaped like the Trae client's
+// local device id (aha- plus 32 hex chars). Numeric IDs that the client never
+// registered are rejected by the check-in service with code 9074.
+func randomTraeDeviceID() string {
+	return "aha-" + randomHex(16)
+}
+
+func isTraeDeviceID(id string) bool {
+	return strings.HasPrefix(id, "aha-") && len(id) == len("aha-")+32
+}
+
+// ensureTraeCheckinDeviceID returns the per-account device identity sent to
+// the check-in API. It is intentionally separate from the OAuth device
+// identity: changing the value used in check-in requests must never affect
+// token refresh, and every account needs its own device slot.
+func ensureTraeCheckinDeviceID(auth *traeOAuthCred) bool {
+	if isTraeDeviceID(auth.CheckinDeviceID) {
+		return false
+	}
+	auth.CheckinDeviceID = randomTraeDeviceID()
+	return true
 }
 
 func traeDeviceBrand() string {
@@ -564,6 +591,7 @@ func (a *AccountService) startTraeLogin(acc Account) (string, error) {
 			Region:          asString(result["AIRegion"]),
 			DeviceID:        device.ID,
 			MachineID:       device.MachineID,
+			CheckinDeviceID: randomTraeDeviceID(),
 			AppVersion:      device.AppVersion,
 			PackageType:     device.PackageType,
 			PrivateKeyPEM:   privatePEM,

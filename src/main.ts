@@ -66,6 +66,8 @@ const RESULT_LABELS: Record<string, string> = {
   NO_SESSION: "登录态失效",
   NO_AUTH: "未连接",
   NETWORK: "网络异常",
+  DEVICE_LIMIT: "设备名额已占用",
+  DEVICE_REJECTED: "设备身份被拒",
   ERROR: "签到失败",
 };
 
@@ -91,6 +93,8 @@ function statusOf(rec: SigninRecord | undefined): Status {
   const r = rec.result.toUpperCase();
   if (r === "OK" || r === "CLAIMED" || r === "ALREADY") return { kind: "ok", label: "已签" };
   if (r === "PENDING" || r === "INACTIVE") return { kind: "pending", label: "未开放·自动重试" };
+  if (r === "DEVICE_LIMIT") return { kind: "error", label: "设备占用" };
+  if (r === "DEVICE_REJECTED") return { kind: "error", label: "设备被拒" };
   return { kind: "error", label: "失败" };
 }
 

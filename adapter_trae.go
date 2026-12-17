@@ -180,27 +180,21 @@ func traeSignin(ctx context.Context, host, token, deviceID, region, appVersion, 
 	if asBool(sbody["checked_in"]) {
 		return AdapterResult{Result: "ALREADY", Report: "今日已签过" + suffix, Credits: credits, Diag: diag}
 	}
+	// Trae limits check-in to one account per device per day. When the device
+	// quota is already used, claiming would only return 9095; report it
+	// directly so the account is not marked as retryable.
+	if asBool(sbody["did_checked_in"]) {
+		return AdapterResult{
+			Result:  "DEVICE_LIMIT",
+			Report:  "本机设备今日已被其他 Trae 账号签到，本账号今日无法获得积分（Trae 按设备每日仅一次）",
+			Credits: credits,
+			Diag:    diag,
+		}
+	}
 
-	backoff := []time.Duration{0, 5 * time.Second, 20 * time.Second, 45 * time.Second}
-	attempts := 1
-	var ccode int
-	var cbody map[string]any
-	for {
-		ccode, cbody, err = traePost(ctx, host+"/trae/api/v2/ug/checkin_credits/claim", headers, body)
-		if err != nil {
-			return AdapterResult{Result: "NETWORK", Report: "领取请求未能送达，下次自动重试（" + err.Error() + "）", Diag: diag}
-		}
-		code, _ := asInt(cbody["code"])
-		if ccode == 200 && code == 9074 && attempts < len(backoff) {
-			select {
-			case <-time.After(backoff[attempts]):
-			case <-ctx.Done():
-				return AdapterResult{Result: "ERROR", Report: "签到超时", Diag: diag}
-			}
-			attempts++
-			continue
-		}
-		break
+	ccode, cbody, err := traePost(ctx, host+"/trae/api/v2/ug/checkin_credits/claim", headers, body)
+	if err != nil {
+		return AdapterResult{Result: "NETWORK", Report: "领取请求未能送达，下次自动重试（" + err.Error() + "）", Diag: diag}
 	}
 	if ccode == 401 || ccode == 403 {
 		return AdapterResult{Result: "NO_SESSION", Report: fmt.Sprintf("登录态已失效（HTTP %d），请重新登录 Trae", ccode), Diag: diag}
@@ -209,19 +203,27 @@ func traeSignin(ctx context.Context, host, token, deviceID, region, appVersion, 
 	if ccode == 200 && cbody != nil && code == 0 {
 		data := asMap(cbody["data"])
 		got, hasGot := asInt(data["credits"])
-		tail := ""
 		gotValue := creditsNow
 		if hasGot {
 			gotValue = got
 		}
+		earned := 0
+		if hasGot && hasCredits && got > creditsNow {
+			earned = got - creditsNow
+		}
+		report := "签到成功"
+		if earned > 0 {
+			report = fmt.Sprintf("成功领取 %d 积分", earned)
+		}
+		tail := ""
 		if hasGot || hasCredits {
 			tail = fmt.Sprintf("（当前积分 %d）", gotValue)
 		}
-		report := "签到成功"
-		if hasGot && got > 0 {
-			report = fmt.Sprintf("成功领取 %d 积分", got)
+		res := AdapterResult{Result: "CLAIMED", Report: report + tail, Credits: intPtr(gotValue), Diag: diag}
+		if earned > 0 {
+			res.Earned = intPtr(earned)
 		}
-		return AdapterResult{Result: "CLAIMED", Report: report + tail, Credits: intPtr(gotValue), Diag: diag}
+		return res
 	}
 	msg := asString(cbody["message"])
 	if msg == "" && cbody != nil {
@@ -231,18 +233,20 @@ func traeSignin(ctx context.Context, host, token, deviceID, region, appVersion, 
 	msg = truncate(msg, 160)
 	if code == 9095 || strings.Contains(msg, "设备今日已经签到") {
 		return AdapterResult{
-			Result:  "ALREADY",
+			Result:  "DEVICE_LIMIT",
 			Report:  "当前设备今日已签到，本账号今日未获得积分（同设备每日仅一次机会）",
 			Credits: credits,
 			Diag:    diag,
 		}
 	}
 	if code == 9074 {
+		// Deterministic device rejection, not a transient throttle: retrying
+		// with the same x-device-id always returns 9074, so it is not retryable.
 		return AdapterResult{
-			Result: "ERROR",
-			Report: fmt.Sprintf("领取失败：%s（已重试 %d 次，服务端限流/风控；本次参数 app_version=%s package_type=%s req_source=%d）",
-				msg, attempts, appVersion, packageType, reqSource),
-			Diag: diag,
+			Result:  "DEVICE_REJECTED",
+			Report:  fmt.Sprintf("Trae 拒绝了当前设备身份（code 9074：%s），本次未领取；可在 SignHub 重新登录该账号以重建设备身份", msg),
+			Credits: credits,
+			Diag:    diag,
 		}
 	}
 	return AdapterResult{Result: "ERROR", Report: fmt.Sprintf("领取失败：%s（HTTP %d）", msg, ccode), Diag: diag}
@@ -257,6 +261,14 @@ func runTraeOAuth(ctx context.Context, credentialPath string, auth *traeOAuthCre
 		"package_type": auth.PackageType,
 		"host":         auth.Host,
 		"user":         firstNonEmpty(auth.UserName, auth.Mobile, auth.Email),
+	}
+	// Every account gets its own check-in device slot. Older credentials have
+	// none, so create and persist one before refreshing.
+	if ensureTraeCheckinDeviceID(auth) {
+		diag["checkin_device_created"] = true
+		if err := saveTraeAuth(traeAuthPath(credentialPath), auth); err != nil {
+			return AdapterResult{Result: "ERROR", Report: "保存 Trae 设备身份失败：" + err.Error(), Diag: diag}
+		}
 	}
 	if err := refreshTraeAuth(ctx, traeAuthPath(credentialPath), auth); err != nil {
 		if errors.Is(err, errTraeRefreshInvalid) {
@@ -276,7 +288,7 @@ func runTraeOAuth(ctx context.Context, credentialPath string, auth *traeOAuthCre
 	if host == "" {
 		host = traeAPIHost
 	}
-	return traeSignin(ctx, host, auth.Token, auth.DeviceID, region, auth.AppVersion, auth.PackageType, reqSource, diag)
+	return traeSignin(ctx, host, auth.Token, auth.CheckinDeviceID, region, auth.AppVersion, auth.PackageType, reqSource, diag)
 }
 
 func readTraeStorage(path string) (map[string]any, error) {

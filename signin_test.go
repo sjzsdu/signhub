@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+// TestDoneTodayResult 已签到与设备名额被占用的账号都不应再参与当天的运行。
+func TestDoneTodayResult(t *testing.T) {
+	for _, result := range []string{"OK", "CLAIMED", "ALREADY", "device_limit"} {
+		if !doneTodayResult(result) {
+			t.Errorf("result %q should be treated as done today", result)
+		}
+	}
+	for _, result := range []string{"ERROR", "NETWORK", "DEVICE_REJECTED", "INACTIVE", "NO_SESSION"} {
+		if doneTodayResult(result) {
+			t.Errorf("result %q should not be treated as done today", result)
+		}
+	}
+}
+
 // TestDoubaoStatePending 骨架/未就绪状态必须重试，其余状态立即定稿。
 func TestDoubaoStatePending(t *testing.T) {
 	for _, state := range []string{"missing", "nocard", "nobutton"} {
